@@ -26,6 +26,12 @@ R Chromium에서 한글을 입력할 수 있으며, R Chromium에서는 웹 페�
   배율에 맞춰 그려지므로 고해상도(HiDPI) 화면에서도 선명하며, 시스템의 작은
   입력기 아이콘을 대신합니다.
 
+또는 명령 한 줄로 설치할 수도 있습니다. 아키텍처에 맞는 저장소를 알아서 고릅니다([설명](https://github.com/rainygirl/renkuos-rappmarket/blob/main/README.ko.md)):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rainygirl/renkuos-rappmarket/main/install.sh | sh -s -- koreanime
+```
+
 ## 한글 입력하기
 
 | | |
