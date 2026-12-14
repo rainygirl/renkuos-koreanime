@@ -119,7 +119,7 @@ author.
 
 ## License
 
-MIT. Development notes are in [AGENTS.md](AGENTS.md).
+MIT.
 
 The Hanja dictionary, `data/hanja.txt`, is libhangul's `data/hanja/hanja.txt`
 (https://github.com/libhangul/libhangul, commit 717409c), unchanged:

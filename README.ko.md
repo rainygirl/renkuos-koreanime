@@ -116,7 +116,7 @@ make test          # 조합기와 한자 찾기 테스트
 
 ## 라이선스
 
-MIT. 개발 기록은 [AGENTS.md](AGENTS.md)에 있습니다.
+MIT.
 
 한자 사전 `data/hanja.txt`는 libhangul의 `data/hanja/hanja.txt`
 (https://github.com/libhangul/libhangul, 커밋 717409c)를 고치지 않고 그대로
