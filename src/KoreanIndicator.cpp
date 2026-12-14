@@ -60,6 +60,7 @@ private:
 			BMessenger			fMethod;
 			bool				fKorean;
 			bool				fActive;
+			int32				fLayout;
 			int32				fPulses;
 };
 
@@ -84,6 +85,7 @@ KoreanIndicator::KoreanIndicator(BRect frame)
 		B_WILL_DRAW | B_PULSE_NEEDED),
 	fKorean(false),
 	fActive(false),
+	fLayout(kLayout2Beolsik),
 	fPulses(0)
 {
 }
@@ -94,6 +96,7 @@ KoreanIndicator::KoreanIndicator(BMessage* archive)
 	BView(archive),
 	fKorean(false),
 	fActive(false),
+	fLayout(kLayout2Beolsik),
 	fPulses(0)
 {
 }
@@ -187,6 +190,15 @@ KoreanIndicator::MouseDown(BPoint where)
 	english->SetMarked(!fKorean);
 	menu->AddItem(korean);
 	menu->AddItem(english);
+	menu->AddSeparatorItem();
+	BMenuItem* layout2 = new BMenuItem(kLayout2Label,
+		new BMessage(kMsgLayout2));
+	BMenuItem* layout3 = new BMenuItem(kLayout3Label,
+		new BMessage(kMsgLayout3));
+	layout2->SetMarked(fLayout == kLayout2Beolsik);
+	layout3->SetMarked(fLayout == kLayout3Final);
+	menu->AddItem(layout2);
+	menu->AddItem(layout3);
 	menu->SetEnabled(fMethod.IsValid());
 	menu->SetTargetForItems(fMethod);
 
@@ -203,10 +215,13 @@ KoreanIndicator::MessageReceived(BMessage* message)
 	if (message->what == kMsgState) {
 		bool korean;
 		bool active;
+		int32 layout;
 		if (message->FindBool("korean", &korean) == B_OK)
 			fKorean = korean;
 		if (message->FindBool("active", &active) == B_OK)
 			fActive = active;
+		if (message->FindInt32("layout", &layout) == B_OK)
+			fLayout = layout;
 		Invalidate();
 		return;
 	}

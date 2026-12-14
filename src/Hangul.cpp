@@ -107,6 +107,86 @@ static const KeyJamo kLayout[] = {
 static const int kLayoutCount = sizeof(kLayout) / sizeof(kLayout[0]);
 
 
+// The 3-beolsik final (세벌식 최종, 3-91) layout on RenkuOS key codes, plain
+// and with Shift: conjoining jamo -- the choseong, jungseong and jongseong
+// keys are apart -- or the character the key types instead of the US one.
+// 0 is "as on a US keyboard". In the comments ㄱ- is an initial, -ㄱ a final.
+static const KeyJamo kSebeolsikLayout[] = {
+	{ 0x11, 0x002A, 0x203B },	// ` *  ~ ※
+	{ 0x12, 0x11C2, 0x11A9 },	// 1 -ㅎ  ! -ㄲ
+	{ 0x13, 0x11BB, 0x11B0 },	// 2 -ㅆ  @ -ㄺ
+	{ 0x14, 0x11B8, 0x11BD },	// 3 -ㅂ  # -ㅈ
+	{ 0x15, 0x116D, 0x11B5 },	// 4 ㅛ  $ -ㄿ
+	{ 0x16, 0x1172, 0x11B4 },	// 5 ㅠ  % -ㄾ
+	{ 0x17, 0x1163, 0x003D },	// 6 ㅑ  ^ =
+	{ 0x18, 0x1168, 0x201C },	// 7 ㅖ  & “
+	{ 0x19, 0x1174, 0x201D },	// 8 ㅢ  * ”
+	{ 0x1a, 0x116E, 0x0027 },	// 9 ㅜ  ( '
+	{ 0x1b, 0x110F, 0x007E },	// 0 ㅋ-  ) ~
+	{ 0x1c, 0x0029, 0x003B },	// - )  _ ;
+	{ 0x1d, 0x003E, 0x0000 },	// = >  +
+	{ 0x27, 0x11BA, 0x11C1 },	// q -ㅅ  Q -ㅍ
+	{ 0x28, 0x11AF, 0x11C0 },	// w -ㄹ  W -ㅌ
+	{ 0x29, 0x1167, 0x11AC },	// e ㅕ  E -ㄵ
+	{ 0x2a, 0x1162, 0x11B6 },	// r ㅐ  R -ㅀ
+	{ 0x2b, 0x1165, 0x11B3 },	// t ㅓ  T -ㄽ
+	{ 0x2c, 0x1105, 0x0035 },	// y ㄹ-  Y 5
+	{ 0x2d, 0x1103, 0x0036 },	// u ㄷ-  U 6
+	{ 0x2e, 0x1106, 0x0037 },	// i ㅁ-  I 7
+	{ 0x2f, 0x110E, 0x0038 },	// o ㅊ-  O 8
+	{ 0x30, 0x1111, 0x0039 },	// p ㅍ-  P 9
+	{ 0x31, 0x0028, 0x0025 },	// [ (  { %
+	{ 0x32, 0x003C, 0x002F },	// ] <  } /
+	{ 0x33, 0x003A, 0x005C },	// backslash :  bar backslash
+	{ 0x3c, 0x11BC, 0x11AE },	// a -ㅇ  A -ㄷ
+	{ 0x3d, 0x11AB, 0x11AD },	// s -ㄴ  S -ㄶ
+	{ 0x3e, 0x1175, 0x11B2 },	// d ㅣ  D -ㄼ
+	{ 0x3f, 0x1161, 0x11B1 },	// f ㅏ  F -ㄻ
+	{ 0x40, 0x1173, 0x1164 },	// g ㅡ  G ㅒ
+	{ 0x41, 0x1102, 0x0030 },	// h ㄴ-  H 0
+	{ 0x42, 0x110B, 0x0031 },	// j ㅇ-  J 1
+	{ 0x43, 0x1100, 0x0032 },	// k ㄱ-  K 2
+	{ 0x44, 0x110C, 0x0033 },	// l ㅈ-  L 3
+	{ 0x45, 0x1107, 0x0034 },	// ; ㅂ-  : 4
+	{ 0x46, 0x1110, 0x00B7 },	// ' ㅌ-  " ·
+	{ 0x4c, 0x11B7, 0x11BE },	// z -ㅁ  Z -ㅊ
+	{ 0x4d, 0x11A8, 0x11B9 },	// x -ㄱ  X -ㅄ
+	{ 0x4e, 0x1166, 0x11BF },	// c ㅔ  C -ㅋ
+	{ 0x4f, 0x1169, 0x11AA },	// v ㅗ  V -ㄳ
+	{ 0x50, 0x116E, 0x003F },	// b ㅜ  B ?
+	{ 0x51, 0x1109, 0x002D },	// n ㅅ-  N -
+	{ 0x52, 0x1112, 0x0022 },	// m ㅎ-  M "
+	{ 0x53, 0x0000, 0x002C },	// ,   < ,
+	{ 0x54, 0x0000, 0x002E },	// .   > .
+	{ 0x55, 0x1169, 0x0021 }	// / ㅗ  ? !
+};
+static const int kSebeolsikLayoutCount
+	= sizeof(kSebeolsikLayout) / sizeof(kSebeolsikLayout[0]);
+
+static const unsigned kFirstChoseong = 0x1100;
+static const unsigned kFirstJungseong = 0x1161;
+static const unsigned kFirstJongseong = 0x11A7;	// 0x11A8 is final 1
+
+// Doubled initials typed as the same 3-beolsik key twice (choseong indices).
+static const MedialPair kDoubleInitials[] = {
+	{ 0, 0, 1 },		// ㄱㄱ ㄲ
+	{ 3, 3, 4 },		// ㄷㄷ ㄸ
+	{ 7, 7, 8 },		// ㅂㅂ ㅃ
+	{ 9, 9, 10 },		// ㅅㅅ ㅆ
+	{ 12, 12, 13 }		// ㅈㅈ ㅉ
+};
+static const int kDoubleInitialCount
+	= sizeof(kDoubleInitials) / sizeof(kDoubleInitials[0]);
+
+// Finals that 3-beolsik doubles as well (2-beolsik types them with Shift).
+static const FinalPair kDoubleFinals[] = {
+	{ 1, 0x3131, 2 },	// ㄱㄱ ㄲ
+	{ 19, 0x3145, 20 }	// ㅅㅅ ㅆ
+};
+static const int kDoubleFinalCount
+	= sizeof(kDoubleFinals) / sizeof(kDoubleFinals[0]);
+
+
 unsigned
 JamoForKey(unsigned key, bool shift)
 {
@@ -115,6 +195,40 @@ JamoForKey(unsigned key, bool shift)
 			return shift ? kLayout[i].shifted : kLayout[i].plain;
 	}
 	return 0;
+}
+
+
+unsigned
+SebeolsikForKey(unsigned key, bool shift)
+{
+	for (int i = 0; i < kSebeolsikLayoutCount; i++) {
+		if (kSebeolsikLayout[i].key == key) {
+			return shift
+				? kSebeolsikLayout[i].shifted : kSebeolsikLayout[i].plain;
+		}
+	}
+	return 0;
+}
+
+
+bool
+IsChoseong(unsigned jamo)
+{
+	return jamo >= kFirstChoseong && jamo <= 0x1112;
+}
+
+
+bool
+IsJungseong(unsigned jamo)
+{
+	return jamo >= kFirstJungseong && jamo <= 0x1175;
+}
+
+
+bool
+IsJongseong(unsigned jamo)
+{
+	return jamo > kFirstJongseong && jamo <= 0x11C2;
 }
 
 
@@ -204,7 +318,7 @@ Composer::Reset()
 bool
 Composer::IsEmpty() const
 {
-	return fState.initial < 0 && fState.medial < 0;
+	return fState.initial < 0 && fState.medial < 0 && fState.final == 0;
 }
 
 
@@ -219,6 +333,8 @@ Composer::Preedit() const
 		return kInitials[fState.initial];
 	if (fState.medial >= 0)
 		return kFirstVowel + fState.medial;
+	if (fState.final > 0)
+		return kFinals[fState.final];
 	return 0;
 }
 
@@ -347,6 +463,92 @@ Composer::Input(unsigned jamo)
 	fState.final = keep;
 	unsigned done = Flush();
 	_Start(InitialIndex(moved), medial);
+	return done;
+}
+
+
+unsigned
+Composer::InputJaso(unsigned jamo)
+{
+	if (IsChoseong(jamo)) {
+		int initial = (int)(jamo - kFirstChoseong);
+		if (fState.initial >= 0 && fState.medial < 0 && fState.final == 0) {
+			for (int i = 0; i < kDoubleInitialCount; i++) {
+				if (kDoubleInitials[i].first == fState.initial
+					&& kDoubleInitials[i].second == initial) {
+					_Push();
+					fState.initial = kDoubleInitials[i].compound;
+					return 0;
+				}
+			}
+		}
+		if (IsEmpty()) {
+			_Push();
+			fState.initial = initial;
+			return 0;
+		}
+		unsigned done = Flush();
+		_Start(initial, -1);
+		return done;
+	}
+
+	if (IsJungseong(jamo)) {
+		int medial = (int)(jamo - kFirstJungseong);
+		if (fState.final == 0) {
+			if (fState.medial < 0) {
+				_Push();
+				fState.medial = medial;
+				return 0;
+			}
+			for (int i = 0; i < kMedialPairCount; i++) {
+				if (kMedialPairs[i].first == fState.medial
+					&& kMedialPairs[i].second == medial) {
+					_Push();
+					fState.medial = kMedialPairs[i].compound;
+					return 0;
+				}
+			}
+		}
+		// after a final, or a vowel that does not combine: a new syllable
+		unsigned done = Flush();
+		_Start(-1, medial);
+		return done;
+	}
+
+	if (!IsJongseong(jamo))
+		return 0;
+
+	int final = (int)(jamo - kFirstJongseong);
+	if (fState.final == 0) {
+		if (fState.initial >= 0 && fState.medial >= 0) {
+			_Push();
+			fState.final = final;
+			return 0;
+		}
+	} else {
+		unsigned second = kFinals[final];
+		for (int i = 0; i < kFinalPairCount; i++) {
+			if (kFinalPairs[i].first == fState.final
+				&& kFinalPairs[i].second == second) {
+				_Push();
+				fState.final = kFinalPairs[i].compound;
+				return 0;
+			}
+		}
+		for (int i = 0; i < kDoubleFinalCount; i++) {
+			if (kDoubleFinals[i].first == fState.final
+				&& kDoubleFinals[i].second == second) {
+				_Push();
+				fState.final = kDoubleFinals[i].compound;
+				return 0;
+			}
+		}
+	}
+
+	// no syllable to end: the final stands alone, as a compatibility jamo
+	unsigned done = Flush();
+	_Push();
+	fState.final = final;
 	return done;
 }
 

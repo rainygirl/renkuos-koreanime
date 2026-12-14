@@ -23,8 +23,8 @@ INCLUDES="-I$H/build/user_config_headers -I$H/build/config_headers -I-
 	-I$H/headers/private/app -I$H/headers/private/.
 	-I$H/headers/cpp -I$H/headers/glibc -I$H/headers/posix
 	-I$H/headers/build/gcc-2.95.3 -I$H/headers -I$H/headers/os"
-for d in add-ons add-ons/input_server app device interface kernel locale \
-		storage support; do
+for d in add-ons add-ons/graphics add-ons/input_server app device \
+		interface kernel locale storage support; do
 	INCLUDES="$INCLUDES -I$H/headers/os/$d"
 done
 
@@ -33,7 +33,8 @@ CFLAGS="-O2 -Wall -Wno-multichar -pipe -march=pentium -nostdinc -DARCH_x86
 	-Isrc"
 
 mkdir -p "$OUT" build/x86_gcc2
-for f in Hangul KoreanInputMethod KoreanSetup KoreanIndicator; do
+for f in Hangul Hanja HanjaWindow KoreanInputMethod KoreanSetup \
+		KoreanIndicator; do
 	$CC -c src/$f.cpp $CFLAGS $INCLUDES -o build/x86_gcc2/$f.o
 done
 
@@ -42,7 +43,8 @@ $CC -pipe -march=pentium -shared -nostdlib -Xlinker --no-undefined \
 	-Xlinker -soname=KoreanIME -o "$OUT/KoreanIME" \
 	"$O/system/glue/arch/x86/crti.o" "$GCCLIB/crtbeginS.o" \
 	"$O/system/glue/init_term_dyn.o" \
-	build/x86_gcc2/Hangul.o build/x86_gcc2/KoreanInputMethod.o \
+	build/x86_gcc2/Hangul.o build/x86_gcc2/Hanja.o build/x86_gcc2/HanjaWindow.o \
+	build/x86_gcc2/KoreanInputMethod.o \
 	"$O/kits/libbe.so" "$O/servers/input/input_server" \
 	"$O/system/libroot/libroot.so" "$LIBGCC" \
 	"$GCCLIB/crtendS.o" "$O/system/glue/arch/x86/crtn.o"
@@ -64,5 +66,8 @@ $CC -pipe -march=pentium -shared -nostdlib -Xlinker --no-undefined \
 	build/x86_gcc2/KoreanIndicator.o \
 	"$O/kits/libbe.so" "$O/system/libroot/libroot.so" "$LIBGCC" \
 	"$GCCLIB/crtendS.o" "$O/system/glue/arch/x86/crtn.o"
+
+# the Hanja dictionary: data/koreanime/hanja.txt in the package
+cp data/hanja.txt "$OUT/hanja.txt"
 
 ls -l "$OUT"

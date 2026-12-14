@@ -2,7 +2,8 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-A Korean input method (2-beolsik, 두벌식) for RenkuOS. Type Hangul
+A Korean input method (2-beolsik 두벌식 or 3-beolsik final 세벌식 최종, with
+Hanja conversion) for RenkuOS. Type Hangul
 in RenkuOS applications, in Terminal and in R Chromium, where web pages get
 proper composition events (`KeyboardEvent.isComposing`). Installing it also
 switches the system to Korean.
@@ -31,9 +32,44 @@ That is all. Afterwards:
 | | |
 | --- | --- |
 | Korean / English | the **한/영** key, a tap of the **right Alt** key, or **Shift+Space** |
-| Layout | standard 2-beolsik; Shift gives ㅃ ㅉ ㄸ ㄲ ㅆ ㅒ ㅖ |
+| Layout | **두벌식** (standard 2-beolsik; Shift gives ㅃ ㅉ ㄸ ㄲ ㅆ ㅒ ㅖ) or **세벌식 최종** (3-beolsik final, 3-91), chosen in the Deskbar menu |
 | Backspace | takes back the last jamo of the syllable being typed |
+| Hanja | the **한자** key or **F9** after a word; see below |
 | Mode menu | click the Deskbar icon |
+
+### Layouts
+
+Click the Deskbar icon and pick **두벌식** or **세벌식 최종**. The choice is
+kept in `~/config/settings/koreanime/settings` and survives reboots.
+
+세벌식 최종 has separate keys for initial and final consonants, so a final
+never moves on to the next syllable (각 + ㅏ stays 각ㅏ). Type a doubled
+initial (ㄲ ㄸ ㅃ ㅆ ㅉ) by pressing its key twice; compound finals have keys
+of their own or are typed as two finals (ㄹ + ㄱ = ㄺ). Digits are on Shift
+with the right-hand keys -- Shift+J K L ; give 1-4, Shift+Y U I O P 5-9 and
+Shift+H 0 -- and the number row gives vowels and finals.
+
+### Hanja (漢字)
+
+Press **한자** (on Korean keyboards) or **F9** right after typing a word.
+The input method looks up the word -- what it typed since the cursor last
+moved, up to eight syllables, and the syllable being composed -- and lists
+the Hanja for the longest end of it that the dictionary knows, then for each
+shorter end. The list opens under the word, or at the bottom of the screen
+in programs that do not say where the cursor is (Terminal).
+
+| | |
+| --- | --- |
+| Up / Down, 한자, F9 | previous / next candidate |
+| Left / Right, Page Up / Page Down | previous / next page of nine |
+| 1-9 | take that candidate of the page |
+| Enter, Space | take the highlighted candidate |
+| Esc, Backspace | close the list, keep the Hangul |
+| any other key | keep the Hangul, then type as usual |
+
+Only text typed with this input method since the last click, cursor key,
+space or punctuation can be converted: the input method cannot read text
+that is already in the document.
 
 **Alt+Space** is RenkuOS's own shortcut for switching input methods. If Korean
 stops working, press Alt+Space once to bring this one back.
@@ -64,9 +100,9 @@ koreanime-setup              # Korean again
 On the RenkuOS machine (on 32-bit x86 with the default gcc2 compiler):
 
 ```sh
-make install       # the input method and koreanime-setup, for this user
+make install       # the input method, the Hanja dictionary and koreanime-setup, for this user
 make uninstall
-make test          # the composer's tests
+make test          # the composer's and the Hanja lookup's tests
 ```
 
 ## AI disclosure
@@ -78,3 +114,9 @@ author.
 ## License
 
 MIT. Development notes are in [AGENTS.md](AGENTS.md).
+
+The Hanja dictionary, `data/hanja.txt`, is libhangul's `data/hanja/hanja.txt`
+(https://github.com/libhangul/libhangul, commit 717409c), unchanged:
+Copyright (c) 2005, 2006 Choe Hwanjin, under the 3-clause BSD license printed
+at the top of the file and in [LICENSE](LICENSE). (libhangul itself is LGPL;
+none of its code is used here.)

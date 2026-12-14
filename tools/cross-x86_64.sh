@@ -22,14 +22,19 @@ LINK="--sysroot=$Y -Wl,--hash-style=both -L$Y/boot/system/develop/lib
 	-L$Y/boot/system/lib"
 
 mkdir -p "$OUT" build/x86_64
-for f in Hangul KoreanInputMethod KoreanSetup KoreanIndicator; do
+for f in Hangul Hanja HanjaWindow KoreanInputMethod KoreanSetup \
+		KoreanIndicator; do
 	$CXX -c src/$f.cpp $FLAGS -o build/x86_64/$f.o
 done
 
 $CXX -shared -o "$OUT/KoreanIME" -Wl,-soname,KoreanIME $LINK \
-	build/x86_64/Hangul.o build/x86_64/KoreanInputMethod.o -lbe
+	build/x86_64/Hangul.o build/x86_64/Hanja.o build/x86_64/HanjaWindow.o \
+	build/x86_64/KoreanInputMethod.o -lbe
 $CXX -shared -o "$OUT/KoreanIndicator" -Wl,-soname,KoreanIndicator $LINK \
 	-Wl,--no-undefined build/x86_64/KoreanIndicator.o -lbe -lroot
 $CXX -o "$OUT/koreanime-setup" $LINK build/x86_64/KoreanSetup.o -lbe
+
+# the Hanja dictionary: data/koreanime/hanja.txt in the package
+cp data/hanja.txt "$OUT/hanja.txt"
 
 ls -l "$OUT"

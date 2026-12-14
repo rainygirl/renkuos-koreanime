@@ -2,9 +2,14 @@
 # plain `g++`): input_server, which loads the add-on, is a gcc2 program.
 #
 #   make            build the input method and koreanime-setup
-#   make install    install them for this user and switch to Korean
+#   make install    install them and the Hanja dictionary for this user and
+#                   switch to Korean
 #   make uninstall  remove them again
-#   make test       run the composer's tests (any machine with a C++ compiler)
+#   make test       run the composer's and the Hanja lookup's tests (any
+#                   machine with a C++ compiler)
+#
+# A package puts the dictionary, data/hanja.txt, in data/koreanime/hanja.txt
+# (beside add-ons/), where the input method looks for it.
 
 CXX ?= g++
 BUILD := build
@@ -17,17 +22,21 @@ PRIVATE_HEADERS := /boot/system/develop/headers/private
 METHODS_DIR := $(HOME)/config/non-packaged/add-ons/input_server/methods
 INDICATOR_DIR := $(HOME)/config/non-packaged/add-ons/koreanime
 BIN_DIR := $(HOME)/config/non-packaged/bin
+DATA_DIR := $(HOME)/config/non-packaged/data/koreanime
+
+METHOD_SOURCES := src/Hangul.cpp src/Hanja.cpp src/HanjaWindow.cpp \
+	src/KoreanInputMethod.cpp
 
 .PHONY: all install uninstall test clean
 
 all: $(ADDON) $(SETUP) $(INDICATOR)
 
 # Linked against input_server, which provides BInputServerMethod.
-$(ADDON): src/Hangul.cpp src/Hangul.h src/KoreanInputMethod.cpp src/Icons.h \
-		src/Indicator.h
+$(ADDON): $(METHOD_SOURCES) src/Hangul.h src/Hanja.h src/HanjaWindow.h \
+		src/Icons.h src/Indicator.h
 	mkdir -p $(BUILD)
 	$(CXX) -O2 -Wall -Wno-multichar -shared -fPIC -Isrc -o $@ \
-		src/Hangul.cpp src/KoreanInputMethod.cpp $(INPUT_SERVER) -lbe
+		$(METHOD_SOURCES) $(INPUT_SERVER) -lbe
 
 # Loaded by Deskbar: shows the mode, scaled with the Deskbar.
 $(INDICATOR): src/KoreanIndicator.cpp src/Indicator.h
@@ -39,7 +48,8 @@ $(SETUP): src/KoreanSetup.cpp
 	$(CXX) -O2 -Wall -I$(PRIVATE_HEADERS)/locale -o $@ $< -lbe
 
 install: all
-	mkdir -p $(METHODS_DIR) $(BIN_DIR) $(INDICATOR_DIR)
+	mkdir -p $(METHODS_DIR) $(BIN_DIR) $(INDICATOR_DIR) $(DATA_DIR)
+	cp data/hanja.txt $(DATA_DIR)/hanja.txt
 	cp $(INDICATOR) $(INDICATOR_DIR)/KoreanIndicator
 	cp $(ADDON) $(METHODS_DIR)/KoreanIME
 	cp $(SETUP) $(BIN_DIR)/koreanime-setup
@@ -47,14 +57,16 @@ install: all
 
 uninstall:
 	rm -f $(METHODS_DIR)/KoreanIME $(BIN_DIR)/koreanime-setup \
-		$(INDICATOR_DIR)/KoreanIndicator
+		$(INDICATOR_DIR)/KoreanIndicator $(DATA_DIR)/hanja.txt
 
 test: $(BUILD)/hangul_test
 	$(BUILD)/hangul_test
 
-$(BUILD)/hangul_test: test/HangulTest.cpp src/Hangul.cpp src/Hangul.h
+$(BUILD)/hangul_test: test/HangulTest.cpp src/Hangul.cpp src/Hangul.h \
+		src/Hanja.cpp src/Hanja.h
 	mkdir -p $(BUILD)
-	$(CXX) -O2 -Wall -Isrc -o $@ test/HangulTest.cpp src/Hangul.cpp
+	$(CXX) -O2 -Wall -Isrc -o $@ test/HangulTest.cpp src/Hangul.cpp \
+		src/Hanja.cpp
 
 clean:
 	rm -rf $(BUILD)

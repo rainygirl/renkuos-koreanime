@@ -27,8 +27,8 @@ INCLUDES="-I$H/headers/private/input -I$H/headers/private/interface
 	-I$SYSDEVEL/develop/headers/gcc/include
 	-I$SYSDEVEL/develop/headers/gcc/include-fixed
 	-I$H/headers -I$H/headers/os"
-for d in add-ons add-ons/input_server app device interface kernel locale \
-		storage support; do
+for d in add-ons add-ons/graphics add-ons/input_server app device \
+		interface kernel locale storage support; do
 	INCLUDES="$INCLUDES -I$H/headers/os/$d"
 done
 
@@ -41,7 +41,8 @@ LIBS="$SYSLIBS/lib/libstdc++.so $O/system/libroot/libroot.so
 	$SYSLIBS/lib/libgcc_s.so.1 $SYSDEVEL/develop/lib/libgcc.a"
 
 mkdir -p "$OUT" build/arm64
-for f in Hangul KoreanInputMethod KoreanSetup KoreanIndicator; do
+for f in Hangul Hanja HanjaWindow KoreanInputMethod KoreanSetup \
+		KoreanIndicator; do
 	$CC -c src/$f.cpp $CFLAGS $INCLUDES -o build/arm64/$f.o
 done
 
@@ -49,7 +50,8 @@ $CC -pipe -shared -nostdlib -Xlinker --no-undefined \
 	-Xlinker -soname=KoreanIME -o "$OUT/KoreanIME" \
 	"$O/system/glue/arch/arm64/crti.o" "$GCCLIB/crtbeginS.o" \
 	"$O/system/glue/init_term_dyn.o" \
-	build/arm64/Hangul.o build/arm64/KoreanInputMethod.o \
+	build/arm64/Hangul.o build/arm64/Hanja.o build/arm64/HanjaWindow.o \
+	build/arm64/KoreanInputMethod.o \
 	"$O/kits/libbe.so" "$O/servers/input/input_server" $LIBS \
 	"$GCCLIB/crtendS.o" "$O/system/glue/arch/arm64/crtn.o"
 
@@ -68,5 +70,8 @@ $CC -pipe -shared -nostdlib -Xlinker --no-undefined \
 	build/arm64/KoreanIndicator.o \
 	"$O/kits/libbe.so" $LIBS \
 	"$GCCLIB/crtendS.o" "$O/system/glue/arch/arm64/crtn.o"
+
+# the Hanja dictionary: data/koreanime/hanja.txt in the package
+cp data/hanja.txt "$OUT/hanja.txt"
 
 ls -l "$OUT"

@@ -2,7 +2,8 @@
  * Copyright 2026 rainygirl. All rights reserved.
  * Distributed under the terms of the MIT License.
  *
- * A 2-beolsik (두벌식) Korean input method for RenkuOS's input_server.
+ * A Korean input method for RenkuOS's input_server: 2-beolsik (두벌식) or
+ * 3-beolsik final (세벌식 최종), and Hanja conversion.
  *
  * The method stays active and has two modes of its own, Korean and English;
  * in English mode keys go through untouched. 한/영, a tap of the right Alt
@@ -20,6 +21,13 @@
  *   what input_server hands them in its place. Aware views ignore those
  *   events: they carry no be:string.
  *
+ * Hanja: the 한자 key or F9 looks up the word typed since the caret last
+ * moved (the syllables this method committed, and the one being composed)
+ * in data/koreanime/hanja.txt. The longest end of it that the dictionary
+ * knows is taken back (Backspace) and composed again, and a candidate list
+ * opens under it (B_INPUT_METHOD_LOCATION_REQUEST tells where). The keys
+ * pick, Enter commits, Esc leaves the word as it was.
+ *
  * Plain C++98: on 32-bit x86 input_server is a gcc2 program, and this add-on
  * is built with gcc2 to be loaded by it.
  */
@@ -27,7 +35,10 @@
 #include <Application.h>
 #include <Autolock.h>
 #include <Deskbar.h>
+#include <Directory.h>
 #include <Entry.h>
+#include <File.h>
+#include <FindDirectory.h>
 #include <Path.h>
 #include <Input.h>
 #include <InputServerMethod.h>
@@ -37,6 +48,7 @@
 #include <Menu.h>
 #include <MenuItem.h>
 #include <Message.h>
+#include <MessageRunner.h>
 #include <Messenger.h>
 #include <OS.h>
 #include <image.h>
@@ -45,13 +57,21 @@
 #include <string.h>
 
 #include "Hangul.h"
+#include "Hanja.h"
+#include "HanjaWindow.h"
 #include "Icons.h"
 #include "Indicator.h"
 
 
 using koreanime::Composer;
+using koreanime::HanjaChooser;
+using koreanime::HanjaDictionary;
+using koreanime::HanjaList;
 using koreanime::kMsgKorean;
 using koreanime::kMsgEnglish;
+using koreanime::kLayout2Beolsik;
+using koreanime::kLayout3Final;
+using koreanime::kMaxHanjaWord;
 
 
 // The message input_server's Deskbar menu sends to pick a method; its
@@ -68,6 +88,15 @@ static const uint32 kSpaceKey = 0x5e;
 static const uint32 kBackspaceKey = 0x1e;
 static const uint32 kHangulKey = 0xf0;		// B_HANGUL_KEY on Korean keyboards
 static const uint32 kHangulHanjaKey = 0xf1;	// B_HANGUL_HANJA_KEY
+static const uint32 kF9Key = 0x0a;			// B_F9_KEY
+
+// The candidate list shows at the bottom of the screen when the view does
+// not say where its text is within this time (Terminal, ...).
+static const uint32 kMsgHanjaFallback = 'KoHf';
+static const bigtime_t kHanjaFallbackDelay = 250000;
+
+static const char* const kSettingsName = "koreanime/settings";
+static const char* const kHanjaName = "koreanime/hanja.txt";
 
 
 class KoreanInputMethod;
@@ -97,22 +126,46 @@ public:
 
 			void				CompositionDropped();
 			void				SetKoreanMode(bool korean);
+			void				SetLayout(int32 layout);
 			void				SetIndicator(const BMessenger& indicator);
+			void				LocationReceived(BMessage* message);
+			void				HanjaFallback(int32 serial);
 
 private:
+			filter_result		_Filter(BMessage* message, BList* outList);
 			void				_ToggleMode(BList* outList);
 			void				_UpdateLook();
 			void				_Commit(BList* outList);
 			void				_AddStarted(BList* outList);
 			void				_AddChanged(BList* outList, unsigned syllable,
 									bool confirmed);
+			void				_AddChangedText(BList* outList,
+									const char* text, bool confirmed);
 			void				_AddStopped(BList* outList);
 			void				_ShowPreedit(BList* outList);
 			void				_ShowDirect(BList* outList, unsigned done,
 									unsigned preedit);
 			void				_AddDirectKey(BList* outList, unsigned syllable);
+			void				_AddDirectBytes(BList* outList,
+									const char* bytes);
+			void				_AddDirectText(BList* outList,
+									const char* text);
+			void				_AddBackspace(BList* outList);
+			BMessage*			_TranslatedKey(BMessage* message,
+									unsigned character);
 			bool				_IsRightAltTap(BMessage* message);
 
+			void				_Remember(unsigned syllable);
+			void				_Forget();
+			bool				_StartHanja(BList* outList);
+			bool				_FilterHanja(BMessage* message, BList* outList,
+									filter_result* result);
+			void				_ShowCandidates();
+			void				_FinishHanja(BList* outList, bool choose);
+			bool				_OpenDictionary();
+
+			void				_LoadSettings();
+			void				_SaveSettings();
 			void				_NotifyIndicator();
 
 	static	int32				_ActivateThread(void* data);
@@ -132,6 +185,22 @@ private:
 			// as plain text, still to be replaced while it is composed
 			unsigned			fShown;
 			uint32				fLocks;
+			int32				fLayout;
+			// the syllables this method committed since the caret last
+			// moved: the text just before the caret, for Hanja
+			unsigned			fRecent[kMaxHanjaWord];
+			int32				fRecentCount;
+			// Hanja conversion: fWord is composed again while the list is up
+			bool				fConverting;
+			unsigned			fWord[kMaxHanjaWord];
+			int32				fWordCount;
+			int32				fHanjaSerial;
+			bool				fListPlaced;
+			HanjaDictionary		fDictionary;
+			HanjaList			fCandidates;
+			HanjaChooser		fChooser;
+			HanjaWindow*		fHanjaWindow;
+			BMessageRunner*		fFallbackRunner;
 			BMessenger			fIndicator;
 			thread_id			fActivateThread;
 			thread_id			fDeskbarThread;
@@ -167,10 +236,12 @@ MethodLooper::MessageReceived(BMessage* message)
 		case B_INPUT_METHOD_EVENT:
 		{
 			int32 opcode;
-			if (message->FindInt32("be:opcode", &opcode) == B_OK
-				&& opcode == B_INPUT_METHOD_STOPPED) {
+			if (message->FindInt32("be:opcode", &opcode) != B_OK)
+				break;
+			if (opcode == B_INPUT_METHOD_STOPPED)
 				fMethod->CompositionDropped();
-			}
+			else if (opcode == B_INPUT_METHOD_LOCATION_REQUEST)
+				fMethod->LocationReceived(message);
 			break;
 		}
 		case kMsgKorean:
@@ -179,6 +250,19 @@ MethodLooper::MessageReceived(BMessage* message)
 		case kMsgEnglish:
 			fMethod->SetKoreanMode(false);
 			break;
+		case koreanime::kMsgLayout2:
+			fMethod->SetLayout(kLayout2Beolsik);
+			break;
+		case koreanime::kMsgLayout3:
+			fMethod->SetLayout(kLayout3Final);
+			break;
+		case kMsgHanjaFallback:
+		{
+			int32 serial;
+			if (message->FindInt32("serial", &serial) == B_OK)
+				fMethod->HanjaFallback(serial);
+			break;
+		}
 		case koreanime::kMsgRegister:
 		{
 			BMessenger indicator;
@@ -209,10 +293,20 @@ KoreanInputMethod::KoreanInputMethod()
 	fKeyPending(false),
 	fShown(0),
 	fLocks(0),
+	fLayout(kLayout2Beolsik),
+	fRecentCount(0),
+	fConverting(false),
+	fWordCount(0),
+	fHanjaSerial(0),
+	fListPlaced(false),
+	fHanjaWindow(NULL),
+	fFallbackRunner(NULL),
 	fActivateThread(-1),
 	fDeskbarThread(-1),
 	fQuitting(false)
 {
+	_LoadSettings();
+
 	fLooper = new MethodLooper(this);
 	fLooper->Run();
 
@@ -243,6 +337,10 @@ KoreanInputMethod::~KoreanInputMethod()
 
 	SetMenu(NULL, BMessenger());
 	delete fMenu;
+
+	delete fFallbackRunner;
+	if (fHanjaWindow != NULL && fHanjaWindow->Lock())
+		fHanjaWindow->Quit();
 
 	if (fLooper->Lock())
 		fLooper->Quit();
@@ -330,6 +428,13 @@ KoreanInputMethod::CompositionDropped()
 	fComposer.Reset();
 	fComposing = false;
 	fShown = 0;
+	_Forget();
+	if (fConverting) {
+		// the view ended it: the word stays as it is
+		fConverting = false;
+		if (fHanjaWindow != NULL)
+			fHanjaWindow->HideList();
+	}
 }
 
 
@@ -352,6 +457,63 @@ KoreanInputMethod::SetKoreanMode(bool korean)
 
 
 void
+KoreanInputMethod::SetLayout(int32 layout)
+{
+	BAutolock _(fLock);
+	if (layout != kLayout2Beolsik && layout != kLayout3Final)
+		return;
+	if (fLayout == layout)
+		return;
+
+	BList events;
+	_Commit(&events);
+	for (int32 i = 0; i < events.CountItems(); i++)
+		EnqueueMessage((BMessage*)events.ItemAt(i));
+	_Forget();
+	fLayout = layout;
+	_SaveSettings();
+	_UpdateLook();
+}
+
+
+// ~/config/settings/koreanime/settings: "layout" (int32)
+void
+KoreanInputMethod::_LoadSettings()
+{
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK
+		|| path.Append(kSettingsName) != B_OK)
+		return;
+	BFile file(path.Path(), B_READ_ONLY);
+	BMessage settings;
+	if (file.InitCheck() != B_OK || settings.Unflatten(&file) != B_OK)
+		return;
+	int32 layout;
+	if (settings.FindInt32("layout", &layout) == B_OK
+		&& (layout == kLayout2Beolsik || layout == kLayout3Final))
+		fLayout = layout;
+}
+
+
+void
+KoreanInputMethod::_SaveSettings()
+{
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK
+		|| path.Append(kSettingsName) != B_OK)
+		return;
+	BPath parent;
+	if (path.GetParent(&parent) == B_OK)
+		create_directory(parent.Path(), 0755);
+	BFile file(path.Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+	BMessage settings;
+	settings.AddInt32("layout", fLayout);
+	if (file.InitCheck() == B_OK)
+		settings.Flatten(&file);
+}
+
+
+void
 KoreanInputMethod::SetIndicator(const BMessenger& indicator)
 {
 	BAutolock _(fLock);
@@ -369,32 +531,45 @@ KoreanInputMethod::_NotifyIndicator()
 	BMessage message(koreanime::kMsgState);
 	message.AddBool("korean", fKorean);
 	message.AddBool("active", fActive);
+	message.AddInt32("layout", fLayout);
 	fIndicator.SendMessage(&message, (BHandler*)NULL, 0);
 }
 
 
-// The indicator add-on: add-ons/koreanime/KoreanIndicator, beside the
-// add-ons/input_server/methods folder this add-on was loaded from -- in the
-// system or in ~/config/non-packaged alike.
+// The folder `up` levels above the file this add-on was loaded from,
+// add-ons/input_server/methods/KoreanIME -- in the system or in
+// ~/config/non-packaged alike.
 static status_t
-indicator_ref(entry_ref* ref)
+add_on_folder(int32 up, BPath* path)
 {
 	image_info info;
 	int32 cookie = 0;
-	addr_t self = (addr_t)&indicator_ref;
+	addr_t self = (addr_t)&add_on_folder;
 	while (get_next_image_info(B_CURRENT_TEAM, &cookie, &info) == B_OK) {
 		addr_t text = (addr_t)info.text;
 		if (self < text || self >= text + info.text_size)
 			continue;
-		BPath path(info.name);
-		for (int32 i = 0; i < 3; i++) {
-			if (path.GetParent(&path) != B_OK)
+		path->SetTo(info.name);
+		for (int32 i = 0; i < up; i++) {
+			if (path->GetParent(path) != B_OK)
 				return B_ERROR;
 		}
-		path.Append("koreanime/KoreanIndicator");
-		return get_ref_for_path(path.Path(), ref);
+		return B_OK;
 	}
 	return B_ERROR;
+}
+
+
+// The indicator add-on: add-ons/koreanime/KoreanIndicator, beside the
+// add-ons/input_server/methods folder this add-on was loaded from.
+static status_t
+indicator_ref(entry_ref* ref)
+{
+	BPath path;
+	if (add_on_folder(3, &path) != B_OK)
+		return B_ERROR;
+	path.Append("koreanime/KoreanIndicator");
+	return get_ref_for_path(path.Path(), ref);
 }
 
 
@@ -437,6 +612,7 @@ void
 KoreanInputMethod::_ToggleMode(BList* outList)
 {
 	_Commit(outList);
+	_Forget();
 	fKorean = !fKorean;
 	_UpdateLook();
 }
@@ -456,6 +632,15 @@ KoreanInputMethod::_UpdateLook()
 	english->SetMarked(!fKorean);
 	menu->AddItem(korean);
 	menu->AddItem(english);
+	menu->AddSeparatorItem();
+	BMenuItem* layout2 = new BMenuItem(koreanime::kLayout2Label,
+		new BMessage(koreanime::kMsgLayout2));
+	BMenuItem* layout3 = new BMenuItem(koreanime::kLayout3Label,
+		new BMessage(koreanime::kMsgLayout3));
+	layout2->SetMarked(fLayout == kLayout2Beolsik);
+	layout3->SetMarked(fLayout == kLayout3Final);
+	menu->AddItem(layout2);
+	menu->AddItem(layout3);
 
 	SetMenu(menu, BMessenger(NULL, fLooper));
 	delete fMenu;
@@ -480,10 +665,18 @@ KoreanInputMethod::_AddChanged(BList* outList, unsigned syllable,
 	bool confirmed)
 {
 	char text[5];
-	int32 length = 0;
 	text[0] = '\0';
 	if (syllable != 0)
-		length = koreanime::EncodeUTF8(syllable, text);
+		koreanime::EncodeUTF8(syllable, text);
+	_AddChangedText(outList, text, confirmed);
+}
+
+
+void
+KoreanInputMethod::_AddChangedText(BList* outList, const char* text,
+	bool confirmed)
+{
+	int32 length = (int32)strlen(text);
 
 	BMessage* message = new BMessage(B_INPUT_METHOD_EVENT);
 	message->AddInt32("be:opcode", B_INPUT_METHOD_CHANGED);
@@ -523,10 +716,25 @@ void
 KoreanInputMethod::_AddDirectKey(BList* outList, unsigned syllable)
 {
 	char text[5];
+	if (syllable == 0) {
+		_AddDirectBytes(outList, NULL);
+		return;
+	}
+	koreanime::EncodeUTF8(syllable, text);
+	_AddDirectBytes(outList, text);
+}
+
+
+// As _AddDirectKey(): `bytes` is one character, or NULL for Backspace.
+void
+KoreanInputMethod::_AddDirectBytes(BList* outList, const char* bytes)
+{
+	char text[8];
 	int32 key = 0;
 	int32 rawChar = 0xa;
-	if (syllable != 0) {
-		text[koreanime::EncodeUTF8(syllable, text)] = '\0';
+	if (bytes != NULL) {
+		strncpy(text, bytes, sizeof(text) - 1);
+		text[sizeof(text) - 1] = '\0';
 	} else {
 		text[0] = B_BACKSPACE;
 		text[1] = '\0';
@@ -550,6 +758,63 @@ KoreanInputMethod::_AddDirectKey(BList* outList, unsigned syllable)
 	message->AddBool("koreanime:direct", true);
 	message->AddMessage("be:translated", &keyDown);
 	outList->AddItem(message);
+}
+
+
+// `text` for a view that is not input method aware: a key press each
+// character.
+void
+KoreanInputMethod::_AddDirectText(BList* outList, const char* text)
+{
+	while (*text != '\0') {
+		unsigned codePoint;
+		int length = koreanime::DecodeUTF8(text, &codePoint);
+		if (length == 0)
+			break;
+		char character[5];
+		memcpy(character, text, length);
+		character[length] = '\0';
+		_AddDirectBytes(outList, character);
+		text += length;
+	}
+}
+
+
+/*!	A Backspace key press that every view gets, aware or not: Hanja takes
+	back committed text with it.
+*/
+void
+KoreanInputMethod::_AddBackspace(BList* outList)
+{
+	const uint32 kKeyMessages[2] = { B_KEY_DOWN, B_KEY_UP };
+	for (int32 i = 0; i < 2; i++) {
+		BMessage* message = new BMessage(kKeyMessages[i]);
+		message->AddInt64("when", system_time());
+		message->AddInt32("key", kBackspaceKey);
+		message->AddInt32("modifiers", fLocks);
+		message->AddInt8("byte", (int8)B_BACKSPACE);
+		message->AddString("bytes", "\b");
+		message->AddInt32("raw_char", B_BACKSPACE);
+		outList->AddItem(message);
+	}
+}
+
+
+// A copy of the key `message` that types `character` instead: 3-beolsik
+// moves digits and punctuation.
+BMessage*
+KoreanInputMethod::_TranslatedKey(BMessage* message, unsigned character)
+{
+	char text[5];
+	koreanime::EncodeUTF8(character, text);
+
+	BMessage* key = new BMessage(*message);
+	key->RemoveName("byte");
+	key->RemoveName("bytes");
+	for (int32 i = 0; text[i] != '\0'; i++)
+		key->AddInt8("byte", (int8)text[i]);
+	key->AddString("bytes", text);
+	return key;
 }
 
 
@@ -581,6 +846,11 @@ KoreanInputMethod::_ShowDirect(BList* outList, unsigned done, unsigned preedit)
 void
 KoreanInputMethod::_Commit(BList* outList)
 {
+	if (fConverting) {
+		// the word being converted stays as it was
+		_FinishHanja(outList, false);
+		return;
+	}
 	unsigned syllable = fComposer.Flush();
 	// in a view that is not aware, the syllable is already there as text
 	fShown = 0;
@@ -647,17 +917,349 @@ KoreanInputMethod::_IsRightAltTap(BMessage* message)
 }
 
 
+// #pragma mark - Hanja
+
+
+// Notes a syllable this method committed: it is in the text before the
+// caret now. A lone jamo breaks the word.
+void
+KoreanInputMethod::_Remember(unsigned syllable)
+{
+	if (syllable == 0)
+		return;
+	if (!koreanime::IsHangulSyllable(syllable)) {
+		_Forget();
+		return;
+	}
+	if (fRecentCount == kMaxHanjaWord) {
+		for (int32 i = 1; i < fRecentCount; i++)
+			fRecent[i - 1] = fRecent[i];
+		fRecentCount--;
+	}
+	fRecent[fRecentCount++] = syllable;
+}
+
+
+// The caret may have moved, or other text was typed: what is before it is
+// not known any more.
+void
+KoreanInputMethod::_Forget()
+{
+	fRecentCount = 0;
+}
+
+
+bool
+KoreanInputMethod::_OpenDictionary()
+{
+	if (fDictionary.IsOpen())
+		return true;
+
+	// data/koreanime/hanja.txt beside the add-ons folder this add-on is in
+	BPath path;
+	if (add_on_folder(4, &path) == B_OK && path.Append("data") == B_OK
+		&& path.Append(kHanjaName) == B_OK
+		&& fDictionary.Open(path.Path()))
+		return true;
+
+	const directory_which kFolders[2] = {
+		B_SYSTEM_DATA_DIRECTORY, B_USER_NONPACKAGED_DATA_DIRECTORY
+	};
+	for (int32 i = 0; i < 2; i++) {
+		if (find_directory(kFolders[i], &path) == B_OK
+			&& path.Append(kHanjaName) == B_OK
+			&& fDictionary.Open(path.Path()))
+			return true;
+	}
+	return false;
+}
+
+
+/*!	The 한자 key or F9: looks up the word before the caret -- the syllables
+	committed since the caret last moved and the one being composed. When
+	the dictionary has something for its end, that end is taken back and
+	composed again, and the candidate list opens under it.
+*/
+bool
+KoreanInputMethod::_StartHanja(BList* outList)
+{
+	if (!fKorean)
+		return false;
+
+	unsigned word[kMaxHanjaWord + 1];
+	int32 count = 0;
+	for (int32 i = 0; i < fRecentCount; i++)
+		word[count++] = fRecent[i];
+	unsigned preedit = fComposer.Preedit();
+	if (preedit != 0) {
+		if (!koreanime::IsHangulSyllable(preedit))
+			return false;
+		word[count++] = preedit;
+	}
+	if (count == 0 || !_OpenDictionary())
+		return false;
+
+	fCandidates.Clear();
+	int32 length = koreanime::FindHanja(fDictionary, word, count,
+		&fCandidates);
+	if (length == 0)
+		return false;
+
+	// take the word back: the syllable being composed ...
+	if (preedit != 0) {
+		fComposer.Reset();
+		if (fComposing) {
+			_AddChanged(outList, 0, true);
+			_AddStopped(outList);
+		}
+		if (fShown != 0)
+			_AddDirectKey(outList, 0);
+		fShown = 0;
+	}
+	// ... and what was committed of it
+	int32 committed = length - (preedit != 0 ? 1 : 0);
+	for (int32 i = 0; i < committed; i++)
+		_AddBackspace(outList);
+	fRecentCount -= committed;
+
+	fWordCount = length;
+	char text[kMaxHanjaWord * 4 + 1];
+	int32 textLength = 0;
+	for (int32 i = 0; i < length; i++) {
+		fWord[i] = word[count - length + i];
+		textLength += koreanime::EncodeUTF8(fWord[i], text + textLength);
+	}
+	text[textLength] = '\0';
+
+	// aware views compose it again and say where it is ...
+	_AddStarted(outList);
+	_AddChangedText(outList, text, false);
+	BMessage* request = new BMessage(B_INPUT_METHOD_EVENT);
+	request->AddInt32("be:opcode", B_INPUT_METHOD_LOCATION_REQUEST);
+	request->AddBool("be:inline_only", true);
+	outList->AddItem(request);
+	// ... other views get it typed again
+	_AddDirectText(outList, text);
+
+	fConverting = true;
+	fChooser.SetCount(fCandidates.Count());
+	fListPlaced = false;
+	fHanjaSerial++;
+	_ShowCandidates();
+
+	// Terminal and the like never answer the location request
+	delete fFallbackRunner;
+	BMessage fallback(kMsgHanjaFallback);
+	fallback.AddInt32("serial", fHanjaSerial);
+	fFallbackRunner = new BMessageRunner(BMessenger(NULL, fLooper), &fallback,
+		kHanjaFallbackDelay, 1);
+	return true;
+}
+
+
+void
+KoreanInputMethod::_ShowCandidates()
+{
+	if (fHanjaWindow == NULL)
+		fHanjaWindow = new HanjaWindow();
+	fHanjaWindow->SetCandidates(fCandidates, fChooser);
+}
+
+
+void
+KoreanInputMethod::LocationReceived(BMessage* message)
+{
+	BAutolock _(fLock);
+	BPoint where;
+	float height;
+	if (!fConverting || fHanjaWindow == NULL
+		|| message->FindPoint("be:location_reply", 0, &where) != B_OK
+		|| message->FindFloat("be:height_reply", 0, &height) != B_OK)
+		return;
+	fHanjaWindow->ShowAt(where, height);
+	fListPlaced = true;
+}
+
+
+void
+KoreanInputMethod::HanjaFallback(int32 serial)
+{
+	BAutolock _(fLock);
+	if (!fConverting || fListPlaced || serial != fHanjaSerial
+		|| fHanjaWindow == NULL)
+		return;
+	fHanjaWindow->ShowAtBottom();
+	fListPlaced = true;
+}
+
+
+/*!	Ends the conversion: with the candidate picked when \a choose, else
+	with the word as it was.
+*/
+void
+KoreanInputMethod::_FinishHanja(BList* outList, bool choose)
+{
+	fConverting = false;
+	if (fHanjaWindow != NULL)
+		fHanjaWindow->HideList();
+	delete fFallbackRunner;
+	fFallbackRunner = NULL;
+
+	const koreanime::HanjaCandidate* candidate = NULL;
+	if (choose && fChooser.Selected() < fCandidates.Count())
+		candidate = &fCandidates.ItemAt(fChooser.Selected());
+
+	int32 keep = fWordCount;
+	if (candidate != NULL && candidate->length <= fWordCount)
+		keep = fWordCount - candidate->length;
+	else
+		candidate = NULL;
+
+	int32 size = kMaxHanjaWord * 4 + 1;
+	if (candidate != NULL)
+		size += (int32)strlen(candidate->hanja);
+	char* text = (char*)malloc(size);
+	if (text == NULL)
+		return;
+	int32 length = 0;
+	for (int32 i = 0; i < keep; i++)
+		length += koreanime::EncodeUTF8(fWord[i], text + length);
+	text[length] = '\0';
+	if (candidate != NULL)
+		strcat(text, candidate->hanja);
+
+	// aware views: the composition ends with it
+	_AddChangedText(outList, text, true);
+	_AddStopped(outList);
+	free(text);
+
+	// other views have the word as text: replace its end
+	if (candidate != NULL) {
+		for (int32 i = 0; i < candidate->length; i++)
+			_AddDirectBytes(outList, NULL);
+		_AddDirectText(outList, candidate->hanja);
+		_Forget();
+	} else {
+		for (int32 i = 0; i < fWordCount; i++)
+			_Remember(fWord[i]);
+	}
+	fWordCount = 0;
+	fCandidates.Clear();
+}
+
+
+/*!	The keys while the candidate list is up. Returns false for those that
+	are not the list's: they end the conversion, keeping the word, and are
+	then handled as usual.
+*/
+bool
+KoreanInputMethod::_FilterHanja(BMessage* message, BList* outList,
+	filter_result* result)
+{
+	if (message->what != B_KEY_DOWN && message->what != B_UNMAPPED_KEY_DOWN)
+		return false;
+
+	int32 key = 0;
+	uint32 modifiers = 0;
+	const char* bytes = NULL;
+	message->FindInt32("key", &key);
+	message->FindInt32("modifiers", (int32*)&modifiers);
+	if (message->FindString("bytes", &bytes) != B_OK || bytes == NULL)
+		bytes = "";
+
+	// shortcuts and Shift+Space (the mode switch) end the conversion
+	const uint32 kShortcut = B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY;
+	if ((modifiers & kShortcut) != 0
+		|| (key == (int32)kSpaceKey && (modifiers & B_SHIFT_KEY) != 0))
+		return false;
+
+	*result = B_SKIP_MESSAGE;
+	if (key == (int32)kHangulHanjaKey || key == (int32)kF9Key) {
+		fChooser.Next();
+		_ShowCandidates();
+		return true;
+	}
+
+	char c = bytes[1] == '\0' ? bytes[0] : 0;
+	switch (c) {
+		case B_UP_ARROW:
+			fChooser.Previous();
+			break;
+		case B_DOWN_ARROW:
+			fChooser.Next();
+			break;
+		case B_LEFT_ARROW:
+		case B_PAGE_UP:
+			fChooser.PreviousPage();
+			break;
+		case B_RIGHT_ARROW:
+		case B_PAGE_DOWN:
+			fChooser.NextPage();
+			break;
+		case B_ENTER:
+		case B_SPACE:
+			fKeyPending = true;
+			_FinishHanja(outList, true);
+			*result = B_DISPATCH_MESSAGE;
+			return true;
+		case B_ESCAPE:
+		case B_BACKSPACE:
+			fKeyPending = true;
+			_FinishHanja(outList, false);
+			*result = B_DISPATCH_MESSAGE;
+			return true;
+		default:
+			if (c >= '1' && c <= '9') {
+				if (fChooser.SelectOnPage(c - '0')) {
+					fKeyPending = true;
+					_FinishHanja(outList, true);
+					*result = B_DISPATCH_MESSAGE;
+				}
+				return true;
+			}
+			// any other key: the word stays, the key goes on
+			_FinishHanja(outList, false);
+			return false;
+	}
+	_ShowCandidates();
+	return true;
+}
+
+
 filter_result
 KoreanInputMethod::Filter(BMessage* message, BList* outList)
 {
 	BAutolock _(fLock);
 	fKeyPending = false;
 
+	if (fConverting) {
+		filter_result result;
+		if (_FilterHanja(message, outList, &result))
+			return result;
+	}
+
+	// What ending a Hanja conversion put in outList must go out, and the
+	// message after it if _Filter() lets it go on: outList takes its place.
+	int32 before = outList->CountItems();
+	filter_result result = _Filter(message, outList);
+	if (before > 0) {
+		if (result == B_DISPATCH_MESSAGE && outList->CountItems() == before)
+			outList->AddItem(new BMessage(*message));
+		result = B_DISPATCH_MESSAGE;
+	}
+	return result;
+}
+
+
+filter_result
+KoreanInputMethod::_Filter(BMessage* message, BList* outList)
+{
 	if (message->what == B_MOUSE_DOWN) {
 		// a click may move the caret: what is composed is done
-		if (!fComposing && fComposer.IsEmpty())
-			return B_DISPATCH_MESSAGE;
 		_Commit(outList);
+		_Forget();
+		if (outList->CountItems() == 0)
+			return B_DISPATCH_MESSAGE;
 		outList->AddItem(new BMessage(*message));
 		return B_DISPATCH_MESSAGE;
 	}
@@ -690,8 +1292,13 @@ KoreanInputMethod::Filter(BMessage* message, BList* outList)
 		_ToggleMode(outList);
 		return outList->CountItems() > 0 ? B_DISPATCH_MESSAGE : B_SKIP_MESSAGE;
 	}
-	if (key == (int32)kHangulHanjaKey)
+	if (key == (int32)kHangulHanjaKey) {
+		fKeyPending = true;
+		if (_StartHanja(outList))
+			return B_DISPATCH_MESSAGE;
+		fKeyPending = false;
 		return B_SKIP_MESSAGE;
+	}
 
 	const uint32 kShortcut = B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY;
 
@@ -704,20 +1311,42 @@ KoreanInputMethod::Filter(BMessage* message, BList* outList)
 	if (message->what != B_KEY_DOWN)
 		return B_DISPATCH_MESSAGE;
 
+	if (key == (int32)kF9Key && fKorean && (modifiers & kShortcut) == 0) {
+		fKeyPending = true;
+		if (_StartHanja(outList))
+			return B_DISPATCH_MESSAGE;
+		// nothing to convert: F9 goes on
+		fKeyPending = false;
+	}
+
 	if (!fKorean || (modifiers & kShortcut) != 0) {
 		// typing in English, or a shortcut: what is composed is done
-		if (!fComposing && fComposer.IsEmpty())
-			return B_DISPATCH_MESSAGE;
 		_Commit(outList);
+		_Forget();
+		if (outList->CountItems() == 0)
+			return B_DISPATCH_MESSAGE;
 		outList->AddItem(new BMessage(*message));
 		return B_DISPATCH_MESSAGE;
 	}
 
 	bool shift = (modifiers & B_SHIFT_KEY) != 0;
-	unsigned jamo = koreanime::JamoForKey((unsigned)key, shift);
+	unsigned jamo = 0;
+	unsigned character = 0;
+	if (fLayout == kLayout3Final) {
+		unsigned value = koreanime::SebeolsikForKey((unsigned)key, shift);
+		if (koreanime::IsChoseong(value) || koreanime::IsJungseong(value)
+			|| koreanime::IsJongseong(value))
+			jamo = value;
+		else
+			character = value;
+	} else
+		jamo = koreanime::JamoForKey((unsigned)key, shift);
+
 	if (jamo != 0) {
 		fKeyPending = true;
-		unsigned done = fComposer.Input(jamo);
+		unsigned done = fLayout == kLayout3Final
+			? fComposer.InputJaso(jamo) : fComposer.Input(jamo);
+		_Remember(done);
 		if (done != 0) {
 			if (!fComposing)
 				_AddStarted(outList);
@@ -727,6 +1356,14 @@ KoreanInputMethod::Filter(BMessage* message, BList* outList)
 		_ShowPreedit(outList);
 		_ShowDirect(outList, done, fComposer.Preedit());
 		return outList->CountItems() > 0 ? B_DISPATCH_MESSAGE : B_SKIP_MESSAGE;
+	}
+
+	if (character != 0) {
+		// 3-beolsik digits and punctuation: end the syllable, type it
+		_Commit(outList);
+		_Forget();
+		outList->AddItem(_TranslatedKey(message, character));
+		return B_DISPATCH_MESSAGE;
 	}
 
 	const char* bytes = NULL;
@@ -742,9 +1379,17 @@ KoreanInputMethod::Filter(BMessage* message, BList* outList)
 
 	// anything else -- space, digits, punctuation, Enter, the arrows --
 	// ends the syllable and then does what it does
-	if (!fComposing && fComposer.IsEmpty())
+	if (!fComposing && fComposer.IsEmpty()) {
+		if (bytes != NULL && bytes[0] == B_BACKSPACE && bytes[1] == '\0') {
+			// it takes back the last character committed
+			if (fRecentCount > 0)
+				fRecentCount--;
+		} else
+			_Forget();
 		return B_DISPATCH_MESSAGE;
+	}
 	_Commit(outList);
+	_Forget();
 	outList->AddItem(new BMessage(*message));
 	return B_DISPATCH_MESSAGE;
 }
