@@ -228,6 +228,113 @@ ExpectHanja(const HanjaDictionary& dictionary, const char* word,
 }
 
 
+// The lookups of the small test dictionary, text or binary.
+static void
+TestDictionary(const char* path, bool binary)
+{
+	HanjaDictionary dictionary;
+	Check(dictionary.Open(path) && dictionary.IsBinary() == binary,
+		binary ? "hanja: open the binary test dictionary"
+			: "hanja: open the test dictionary");
+
+	HanjaList list;
+	Check(dictionary.Lookup("가", 1, &list) == 2
+		&& strcmp(list.ItemAt(0).hanja, "可") == 0
+		&& strcmp(list.ItemAt(0).meaning, "옳을 가") == 0
+		&& strcmp(list.ItemAt(1).hanja, "家") == 0,
+		"hanja: lookup 가, in file order, with meanings");
+	list.Clear();
+	Check(dictionary.Lookup("가가", 2, &list) == 1
+		&& list.ItemAt(0).meaning[0] == '\0', "hanja: lookup 가가, no meaning");
+	list.Clear();
+	Check(dictionary.Lookup("나", 1, &list) == 0, "hanja: no 나");
+	Check(dictionary.Lookup("한국어", 3, &list) == 1, "hanja: lookup 한국어");
+	list.Clear();
+	Check(dictionary.Lookup("힣", 1, &list) == 1, "hanja: the last line");
+	list.Clear();
+	Check(dictionary.Lookup("ㄱ", 1, &list) == 0, "hanja: before the first");
+
+	ExpectHanja(dictionary, "한국", "韓國/2 寒菊/2 國/1 局/1", 2);
+	ExpectHanja(dictionary, "대한민국", "民國/2 國/1 局/1", 2);
+	ExpectHanja(dictionary, "한국어", "韓國語/3", 3);
+	ExpectHanja(dictionary, "어", "", 0);
+	ExpectHanja(dictionary, "한", "韓/1 漢/1", 1);
+	dictionary.Close();
+
+}
+
+
+// Looks up keys of the text file `path` in both dictionaries -- one in
+// kCompareStride, from the first, and the last, so that it stays quick on a
+// slow machine -- and checks that they give the same candidates, and that
+// keys just beside them (one byte more or less) give the same too.
+static const int kCompareStride = 101;
+
+static void
+CompareDictionaries(const HanjaDictionary& text, const HanjaDictionary& binary,
+	const char* path)
+{
+	FILE* file = fopen(path, "r");
+	if (file == NULL)
+		return;
+	char line[512];
+	char previous[512] = "";
+	char last[512] = "";
+	int keys = 0;
+	int compared = 0;
+	int differences = 0;
+	bool atEnd = false;
+	while (!atEnd) {
+		if (fgets(line, sizeof(line), file) == NULL) {
+			// the last key, when the stride passed it
+			atEnd = true;
+			if (last[0] == '\0')
+				break;
+			strcpy(line, last);
+		} else {
+			char* colon = strchr(line, ':');
+			if (line[0] == '#' || colon == NULL)
+				continue;
+			*colon = '\0';
+			if (strcmp(line, previous) == 0)
+				continue;
+			strcpy(previous, line);
+			if (keys++ % kCompareStride != 0) {
+				strcpy(last, line);
+				continue;
+			}
+			last[0] = '\0';
+		}
+		compared++;
+		char probes[3][512];
+		strcpy(probes[0], line);
+		snprintf(probes[1], sizeof(probes[1]), "%s!", line);
+		strcpy(probes[2], line);
+		probes[2][strlen(line) - 1] = '\0';
+		for (int p = 0; p < 3; p++) {
+			HanjaList a;
+			HanjaList b;
+			int countA = text.Lookup(probes[p], 1, &a);
+			int countB = binary.Lookup(probes[p], 1, &b);
+			bool same = countA == countB;
+			for (int i = 0; same && i < a.Count(); i++) {
+				same = strcmp(a.ItemAt(i).hanja, b.ItemAt(i).hanja) == 0
+					&& strcmp(a.ItemAt(i).meaning, b.ItemAt(i).meaning) == 0;
+			}
+			if (!same && differences++ < 5)
+				printf("      differs: %s (%d, %d)\n", probes[p], countA,
+					countB);
+		}
+	}
+	fclose(file);
+	char what[128];
+	snprintf(what, sizeof(what), "hanja.dic: the same as hanja.txt for %d "
+		"of its %d keys and beside them", compared, keys);
+	Check(keys > 200000 && compared > keys / kCompareStride
+		&& differences == 0, what);
+}
+
+
 static void
 TestHanja()
 {
@@ -258,33 +365,30 @@ TestHanja()
 		"힣:X\n", file);
 	fclose(file);
 
-	HanjaDictionary dictionary;
-	Check(dictionary.Open(path), "hanja: open the test dictionary");
-
-	HanjaList list;
-	Check(dictionary.Lookup("가", 1, &list) == 2
-		&& strcmp(list.ItemAt(0).hanja, "可") == 0
-		&& strcmp(list.ItemAt(0).meaning, "옳을 가") == 0
-		&& strcmp(list.ItemAt(1).hanja, "家") == 0,
-		"hanja: lookup 가, in file order, with meanings");
-	list.Clear();
-	Check(dictionary.Lookup("가가", 2, &list) == 1
-		&& list.ItemAt(0).meaning[0] == '\0', "hanja: lookup 가가, no meaning");
-	list.Clear();
-	Check(dictionary.Lookup("나", 1, &list) == 0, "hanja: no 나");
-	Check(dictionary.Lookup("한국어", 3, &list) == 1, "hanja: lookup 한국어");
-	list.Clear();
-	Check(dictionary.Lookup("힣", 1, &list) == 1, "hanja: the last line");
-	list.Clear();
-	Check(dictionary.Lookup("ㄱ", 1, &list) == 0, "hanja: before the first");
-
-	ExpectHanja(dictionary, "한국", "韓國/2 寒菊/2 國/1 局/1", 2);
-	ExpectHanja(dictionary, "대한민국", "民國/2 國/1 局/1", 2);
-	ExpectHanja(dictionary, "한국어", "韓國語/3", 3);
-	ExpectHanja(dictionary, "어", "", 0);
-	ExpectHanja(dictionary, "한", "韓/1 漢/1", 1);
-	dictionary.Close();
+	// the same lookups in the text file and in its binary form
+	char binaryPath[512];
+	snprintf(binaryPath, sizeof(binaryPath), "%s/koreanime-hanja-test.dic",
+		directory != NULL ? directory : "/tmp");
+	Check(CompileHanja(path, binaryPath), "hanja: compile the test dictionary");
+	TestDictionary(path, false);
+	TestDictionary(binaryPath, true);
 	remove(path);
+	remove(binaryPath);
+
+	// a broken binary file is not opened
+	FILE* broken = fopen(binaryPath, "wb");
+	if (broken != NULL) {
+		// a header that claims more keys than the file has
+		static const unsigned char kHeader[24] = { 'K', 'o', 'H', 'j',
+			1, 0, 0, 0, 0xff, 0xff, 0xff, 0x7f, 24, 0, 0, 0, 24, 0, 0, 0,
+			0, 0, 0, 0 };
+		fwrite(kHeader, 1, sizeof(kHeader), broken);
+		fclose(broken);
+		HanjaDictionary dictionary;
+		Check(!dictionary.Open(binaryPath),
+			"hanja: a broken binary file is refused");
+		remove(binaryPath);
+	}
 
 	HanjaChooser chooser;
 	chooser.SetCount(20);
@@ -311,7 +415,7 @@ TestHanja()
 		printf("skip  data/hanja.txt not found\n");
 		return;
 	}
-	list.Clear();
+	HanjaList list;
 	Check(real.Lookup("가", 1, &list) > 100
 		&& strcmp(list.ItemAt(0).hanja, "可") == 0,
 		"data/hanja.txt: 가 has 可 first, over 100 in all");
@@ -323,11 +427,28 @@ TestHanja()
 			found = true;
 	}
 	Check(found, "data/hanja.txt: 한국 has 韓國");
+
+	// its binary form gives the same for every key
+	const char* directory2 = getenv("TMPDIR");
+	char binaryPath2[512];
+	snprintf(binaryPath2, sizeof(binaryPath2), "%s/koreanime-hanja-real.dic",
+		directory2 != NULL ? directory2 : "/tmp");
+	HanjaDictionary binary;
+	Check(CompileHanja("data/hanja.txt", binaryPath2)
+		&& binary.Open(binaryPath2) && binary.IsBinary(),
+		"data/hanja.txt: compiled and opened");
+	CompareDictionaries(real, binary, "data/hanja.txt");
 	unsigned word[4] = { 0xB300, 0xD55C, 0xBBFC, 0xAD6D };	// 대한민국
 	list.Clear();
 	Check(FindHanja(real, word, 4, &list) == 4
 		&& strcmp(list.ItemAt(0).hanja, "大韓民國") == 0,
 		"data/hanja.txt: 대한민국 is 大韓民國, whole");
+	list.Clear();
+	Check(FindHanja(binary, word, 4, &list) == 4
+		&& strcmp(list.ItemAt(0).hanja, "大韓民國") == 0,
+		"hanja.dic: 대한민국 is 大韓民國, whole");
+	binary.Close();
+	remove(binaryPath2);
 }
 
 

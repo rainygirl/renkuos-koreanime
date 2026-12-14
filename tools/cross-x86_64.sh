@@ -34,7 +34,11 @@ $CXX -shared -o "$OUT/KoreanIndicator" -Wl,-soname,KoreanIndicator $LINK \
 	-Wl,--no-undefined build/x86_64/KoreanIndicator.o -lbe -lroot
 $CXX -o "$OUT/koreanime-setup" $LINK build/x86_64/KoreanSetup.o -lbe
 
-# the Hanja dictionary: data/koreanime/hanja.txt in the package
+# the Hanja dictionary: data/koreanime/hanja.txt in the package, and its
+# binary form, hanja.dic, made with the build machine's own compiler
 cp data/hanja.txt "$OUT/hanja.txt"
+${HOST_CXX:-c++} -O2 -Wall -Isrc -o build/compile-hanja tools/compile-hanja.cpp \
+	src/Hanja.cpp src/Hangul.cpp
+build/compile-hanja data/hanja.txt "$OUT/hanja.dic"
 
 ls -l "$OUT"

@@ -9,13 +9,17 @@
 #                   machine with a C++ compiler)
 #
 # A package puts the dictionary, data/hanja.txt, in data/koreanime/hanja.txt
-# (beside add-ons/), where the input method looks for it.
+# (beside add-ons/), where the input method looks for it, and beside it its
+# binary form, hanja.dic, which the input method reads and prefers. The
+# binary form is made by build/compile-hanja (tools/compile-hanja.cpp).
 
 CXX ?= g++
 BUILD := build
 ADDON := $(BUILD)/KoreanIME
 SETUP := $(BUILD)/koreanime-setup
 INDICATOR := $(BUILD)/KoreanIndicator
+COMPILE_HANJA := $(BUILD)/compile-hanja
+HANJA_DIC := $(BUILD)/hanja.dic
 INPUT_SERVER := /boot/system/servers/input_server
 PRIVATE_HEADERS := /boot/system/develop/headers/private
 
@@ -29,7 +33,7 @@ METHOD_SOURCES := src/Hangul.cpp src/Hanja.cpp src/HanjaWindow.cpp \
 
 .PHONY: all install uninstall test clean
 
-all: $(ADDON) $(SETUP) $(INDICATOR)
+all: $(ADDON) $(SETUP) $(INDICATOR) $(HANJA_DIC)
 
 # Linked against input_server, which provides BInputServerMethod.
 $(ADDON): $(METHOD_SOURCES) src/Hangul.h src/Hanja.h src/HanjaWindow.h \
@@ -47,9 +51,19 @@ $(SETUP): src/KoreanSetup.cpp
 	mkdir -p $(BUILD)
 	$(CXX) -O2 -Wall -I$(PRIVATE_HEADERS)/locale -o $@ $< -lbe
 
+$(COMPILE_HANJA): tools/compile-hanja.cpp src/Hanja.cpp src/Hanja.h \
+		src/Hangul.cpp src/Hangul.h
+	mkdir -p $(BUILD)
+	$(CXX) -O2 -Wall -Isrc -o $@ tools/compile-hanja.cpp src/Hanja.cpp \
+		src/Hangul.cpp
+
+$(HANJA_DIC): data/hanja.txt $(COMPILE_HANJA)
+	$(COMPILE_HANJA) data/hanja.txt $@
+
 install: all
 	mkdir -p $(METHODS_DIR) $(BIN_DIR) $(INDICATOR_DIR) $(DATA_DIR)
 	cp data/hanja.txt $(DATA_DIR)/hanja.txt
+	cp $(HANJA_DIC) $(DATA_DIR)/hanja.dic
 	cp $(INDICATOR) $(INDICATOR_DIR)/KoreanIndicator
 	cp $(ADDON) $(METHODS_DIR)/KoreanIME
 	cp $(SETUP) $(BIN_DIR)/koreanime-setup
@@ -57,7 +71,8 @@ install: all
 
 uninstall:
 	rm -f $(METHODS_DIR)/KoreanIME $(BIN_DIR)/koreanime-setup \
-		$(INDICATOR_DIR)/KoreanIndicator $(DATA_DIR)/hanja.txt
+		$(INDICATOR_DIR)/KoreanIndicator $(DATA_DIR)/hanja.txt \
+		$(DATA_DIR)/hanja.dic
 
 test: $(BUILD)/hangul_test
 	$(BUILD)/hangul_test

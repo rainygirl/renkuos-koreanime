@@ -67,7 +67,11 @@ $CC -pipe -march=pentium -shared -nostdlib -Xlinker --no-undefined \
 	"$O/kits/libbe.so" "$O/system/libroot/libroot.so" "$LIBGCC" \
 	"$GCCLIB/crtendS.o" "$O/system/glue/arch/x86/crtn.o"
 
-# the Hanja dictionary: data/koreanime/hanja.txt in the package
+# the Hanja dictionary: data/koreanime/hanja.txt in the package, and its
+# binary form, hanja.dic, made with the build machine's own compiler
 cp data/hanja.txt "$OUT/hanja.txt"
+${HOST_CXX:-c++} -O2 -Wall -Isrc -o build/compile-hanja tools/compile-hanja.cpp \
+	src/Hanja.cpp src/Hangul.cpp
+build/compile-hanja data/hanja.txt "$OUT/hanja.dic"
 
 ls -l "$OUT"

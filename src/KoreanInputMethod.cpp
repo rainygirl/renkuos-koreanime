@@ -23,7 +23,7 @@
  *
  * Hanja: the 한자 key or F9 looks up the word typed since the caret last
  * moved (the syllables this method committed, and the one being composed)
- * in data/koreanime/hanja.txt. The longest end of it that the dictionary
+ * in data/koreanime/hanja.dic (or hanja.txt). The longest end of it that the dictionary
  * knows is taken back (Backspace) and composed again, and a candidate list
  * opens under it (B_INPUT_METHOD_LOCATION_REQUEST tells where). The keys
  * pick, Enter commits, Esc leaves the word as it was.
@@ -109,7 +109,10 @@ static const uint32 kFocusAwareView = 'Ifim';
 static const uint32 kFocusUnawareView = 'Iuim';
 
 static const char* const kSettingsName = "koreanime/settings";
-static const char* const kHanjaName = "koreanime/hanja.txt";
+// the binary form first, the text one when there is none
+static const char* const kHanjaNames[2] = {
+	"koreanime/hanja.dic", "koreanime/hanja.txt"
+};
 
 
 class KoreanInputMethod;
@@ -1231,21 +1234,23 @@ KoreanInputMethod::_OpenDictionary()
 	if (fDictionary.IsOpen())
 		return true;
 
-	// data/koreanime/hanja.txt beside the add-ons folder this add-on is in
-	BPath path;
-	if (add_on_folder(4, &path) == B_OK && path.Append("data") == B_OK
-		&& path.Append(kHanjaName) == B_OK
-		&& fDictionary.Open(path.Path()))
-		return true;
-
+	// data/koreanime/ beside the add-ons folder this add-on is in, then the
+	// system's and the user's data folders
 	const directory_which kFolders[2] = {
 		B_SYSTEM_DATA_DIRECTORY, B_USER_NONPACKAGED_DATA_DIRECTORY
 	};
-	for (int32 i = 0; i < 2; i++) {
-		if (find_directory(kFolders[i], &path) == B_OK
-			&& path.Append(kHanjaName) == B_OK
+	for (int32 name = 0; name < 2; name++) {
+		BPath path;
+		if (add_on_folder(4, &path) == B_OK && path.Append("data") == B_OK
+			&& path.Append(kHanjaNames[name]) == B_OK
 			&& fDictionary.Open(path.Path()))
 			return true;
+		for (int32 i = 0; i < 2; i++) {
+			if (find_directory(kFolders[i], &path) == B_OK
+				&& path.Append(kHanjaNames[name]) == B_OK
+				&& fDictionary.Open(path.Path()))
+				return true;
+		}
 	}
 	return false;
 }

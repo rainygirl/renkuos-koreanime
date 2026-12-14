@@ -10,6 +10,12 @@
  * "hangul:hanja:meaning", '#' comments at the top, sorted by the hangul key
  * in byte order. It is about 6 MB, so it is not read into memory: a lookup
  * is a binary search over the file.
+ *
+ * CompileHanja() turns it into a binary form (hanja.dic, made when the
+ * package is built): a sorted table of offsets and a string pool, searched
+ * by reading only the few bytes each step of the binary search needs, with
+ * no parsing, and nothing kept in memory. HanjaDictionary opens either; the
+ * text file is the fallback.
  */
 #ifndef KOREANIME_HANJA_H
 #define KOREANIME_HANJA_H
@@ -64,9 +70,13 @@ public:
 								HanjaDictionary();
 								~HanjaDictionary();
 
+	// Opens a dictionary, binary (hanja.dic) or text (hanja.txt): the file
+	// says which.
 			bool				Open(const char* path);
 			void				Close();
-			bool				IsOpen() const { return fFile != NULL; }
+			bool				IsOpen() const
+									{ return fFile != NULL || fBinary >= 0; }
+			bool				IsBinary() const { return fBinary >= 0; }
 
 	// Appends every entry for `key` (UTF-8 Hangul, as in the file) to
 	// `list`, marked as replacing `length` syllables, in the file's order
@@ -78,6 +88,11 @@ private:
 								HanjaDictionary(const HanjaDictionary&);
 			HanjaDictionary&	operator=(const HanjaDictionary&);
 
+			bool				_OpenBinary(int fd, long size);
+			int					_LookupBinary(const char* key, int length,
+									HanjaList* list) const;
+			bool				_ReadOffset(unsigned index,
+									unsigned* offset) const;
 			long				_LineStart(long offset) const;
 			bool				_ReadLine(long offset, char* line, int size,
 									long* next) const;
@@ -85,7 +100,33 @@ private:
 			FILE*				fFile;
 			long				fDataStart;
 			long				fSize;
+
+			// the binary form: the file, and where its parts are in it
+			int					fBinary;
+			unsigned			fKeyCount;
+			unsigned			fTable;
+			unsigned			fPool;
+			unsigned			fPoolSize;
 };
+
+
+// The binary dictionary, all numbers little-endian:
+//
+//   0   "KoHj"        magic
+//   4   u32 version   kHanjaBinaryVersion
+//   8   u32 keys      how many keys
+//   12  u32 table     where the table is: `keys` u32 offsets into the pool,
+//                     one for each key, in the keys' byte order
+//   16  u32 pool      where the pool is
+//   20  u32 pool size
+//
+// At each offset the pool holds a key's record: the key, '\0', a u16 count,
+// then `count` pairs of hanja '\0' meaning '\0', in the text file's order.
+static const unsigned kHanjaBinaryVersion = 1;
+
+// Writes the binary form of the text dictionary at `textPath` to
+// `binaryPath`. Returns false when either cannot be read or written.
+bool CompileHanja(const char* textPath, const char* binaryPath);
 
 
 // Longest word the lookups try, in syllables.

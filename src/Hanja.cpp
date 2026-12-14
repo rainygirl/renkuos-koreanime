@@ -4,8 +4,11 @@
  */
 #include "Hanja.h"
 
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "Hangul.h"
 
@@ -138,7 +141,12 @@ HanjaDictionary::HanjaDictionary()
 	:
 	fFile(NULL),
 	fDataStart(0),
-	fSize(0)
+	fSize(0),
+	fBinary(-1),
+	fKeyCount(0),
+	fTable(0),
+	fPool(0),
+	fPoolSize(0)
 {
 }
 
@@ -149,10 +157,38 @@ HanjaDictionary::~HanjaDictionary()
 }
 
 
+static unsigned
+read_u32(const unsigned char* bytes)
+{
+	return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16)
+		| ((unsigned)bytes[3] << 24);
+}
+
+
+static const char kBinaryMagic[4] = { 'K', 'o', 'H', 'j' };
+static const int kBinaryHeaderSize = 24;
+
+
 bool
 HanjaDictionary::Open(const char* path)
 {
 	Close();
+
+	int fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return false;
+	char magic[4];
+	struct stat info;
+	bool binary = read(fd, magic, 4) == 4
+		&& memcmp(magic, kBinaryMagic, 4) == 0;
+	if (binary) {
+		if (fstat(fd, &info) == 0 && _OpenBinary(fd, info.st_size))
+			return true;
+		close(fd);
+		return false;
+	}
+	close(fd);
+
 	fFile = fopen(path, "r");
 	if (fFile == NULL)
 		return false;
@@ -175,6 +211,35 @@ HanjaDictionary::Open(const char* path)
 }
 
 
+// Keeps the binary form's file open; lookups read what they need of it.
+bool
+HanjaDictionary::_OpenBinary(int fd, long size)
+{
+	unsigned char header[kBinaryHeaderSize];
+	if (size < kBinaryHeaderSize
+		|| pread(fd, header, sizeof(header), 0) != (ssize_t)sizeof(header))
+		return false;
+
+	unsigned version = read_u32(header + 4);
+	unsigned keys = read_u32(header + 8);
+	unsigned table = read_u32(header + 12);
+	unsigned pool = read_u32(header + 16);
+	unsigned poolSize = read_u32(header + 20);
+	if (version != kHanjaBinaryVersion
+		|| table < (unsigned)kBinaryHeaderSize || table > (unsigned)size
+		|| keys > ((unsigned)size - table) / 4
+		|| pool > (unsigned)size || poolSize > (unsigned)size - pool)
+		return false;
+
+	fBinary = fd;
+	fKeyCount = keys;
+	fTable = table;
+	fPool = pool;
+	fPoolSize = poolSize;
+	return true;
+}
+
+
 void
 HanjaDictionary::Close()
 {
@@ -183,6 +248,14 @@ HanjaDictionary::Close()
 	fFile = NULL;
 	fDataStart = 0;
 	fSize = 0;
+
+	if (fBinary >= 0)
+		close(fBinary);
+	fBinary = -1;
+	fKeyCount = 0;
+	fTable = 0;
+	fPool = 0;
+	fPoolSize = 0;
 }
 
 
@@ -246,10 +319,100 @@ compare_key(const char* line, const char* key)
 }
 
 
+// The pool offset of key `index`.
+bool
+HanjaDictionary::_ReadOffset(unsigned index, unsigned* offset) const
+{
+	unsigned char bytes[4];
+	if (pread(fBinary, bytes, 4, fTable + (off_t)index * 4) != 4)
+		return false;
+	*offset = read_u32(bytes);
+	return *offset < fPoolSize;
+}
+
+
+// The longest key the binary search reads; longer ones compare by this
+// much (no key of the dictionary comes close).
+static const int kKeySize = 128;
+
+
+int
+HanjaDictionary::_LookupBinary(const char* key, int length,
+	HanjaList* list) const
+{
+	size_t keyLength = strlen(key);
+	if (keyLength >= (size_t)kKeySize)
+		return 0;
+
+	// the first key not less than `key`
+	unsigned low = 0;
+	unsigned high = fKeyCount;
+	char other[kKeySize + 1];
+	while (low < high) {
+		unsigned middle = low + (high - low) / 2;
+		unsigned offset;
+		ssize_t size;
+		if (!_ReadOffset(middle, &offset)
+			|| (size = pread(fBinary, other, kKeySize, fPool + offset)) <= 0)
+			return 0;
+		other[size] = '\0';
+		if (strcmp(other, key) < 0)
+			low = middle + 1;
+		else
+			high = middle;
+	}
+	if (low == fKeyCount)
+		return 0;
+
+	// the whole record: up to the next key's, or to the end of the pool
+	unsigned offset;
+	unsigned end = fPoolSize;
+	if (!_ReadOffset(low, &offset)
+		|| (low + 1 < fKeyCount && !_ReadOffset(low + 1, &end))
+		|| end <= offset || end - offset > 1024 * 1024)
+		return 0;
+	unsigned size = end - offset;
+	char* record = (char*)malloc(size + 1);
+	if (record == NULL)
+		return 0;
+	if (pread(fBinary, record, size, fPool + offset) != (ssize_t)size) {
+		free(record);
+		return 0;
+	}
+	record[size] = '\0';
+
+	int added = 0;
+	unsigned at = (unsigned)strlen(record) + 1;
+	if (strcmp(record, key) == 0 && at + 2 <= size) {
+		const unsigned char* count = (const unsigned char*)record + at;
+		int entries = count[0] | (count[1] << 8);
+		at += 2;
+		for (int i = 0; i < entries && at < size; i++) {
+			const char* hanja = record + at;
+			at += (unsigned)strlen(hanja) + 1;
+			if (at >= size + 1)
+				break;
+			const char* meaning = record + at;
+			at += (unsigned)strlen(meaning) + 1;
+			if (!list->Add(hanja, (int)strlen(hanja), meaning,
+					(int)strlen(meaning), length))
+				break;
+			added++;
+		}
+	}
+	free(record);
+	return added;
+}
+
+
 int
 HanjaDictionary::Lookup(const char* key, int length, HanjaList* list) const
 {
-	if (fFile == NULL || key[0] == '\0')
+	if (key[0] == '\0')
+		return 0;
+	if (fBinary >= 0)
+		return _LookupBinary(key, length, list);
+	if (fFile == NULL)
 		return 0;
 
 	char line[kLineSize];
@@ -289,6 +452,185 @@ HanjaDictionary::Lookup(const char* key, int length, HanjaList* list) const
 		added++;
 	}
 	return added;
+}
+
+
+// #pragma mark - CompileHanja
+
+
+struct TextEntry {
+	const char*	key;
+	int			keyLength;
+	const char*	hanja;
+	int			hanjaLength;
+	const char*	meaning;
+	int			meaningLength;
+	int			line;
+};
+
+
+static int
+compare_entries(const void* first, const void* second)
+{
+	const TextEntry* a = (const TextEntry*)first;
+	const TextEntry* b = (const TextEntry*)second;
+	int length = a->keyLength < b->keyLength ? a->keyLength : b->keyLength;
+	int result = memcmp(a->key, b->key, length);
+	if (result == 0)
+		result = a->keyLength - b->keyLength;
+	if (result == 0)
+		result = a->line - b->line;
+	return result;
+}
+
+
+static bool
+same_key(const TextEntry& a, const TextEntry& b)
+{
+	return a.keyLength == b.keyLength
+		&& memcmp(a.key, b.key, a.keyLength) == 0;
+}
+
+
+static void
+put_u32(unsigned char* bytes, unsigned value)
+{
+	bytes[0] = value & 0xff;
+	bytes[1] = (value >> 8) & 0xff;
+	bytes[2] = (value >> 16) & 0xff;
+	bytes[3] = (value >> 24) & 0xff;
+}
+
+
+bool
+CompileHanja(const char* textPath, const char* binaryPath)
+{
+	FILE* input = fopen(textPath, "rb");
+	if (input == NULL)
+		return false;
+	fseek(input, 0, SEEK_END);
+	long size = ftell(input);
+	fseek(input, 0, SEEK_SET);
+	char* text = size >= 0 ? (char*)malloc(size + 1) : NULL;
+	if (text == NULL || (long)fread(text, 1, size, input) != size) {
+		free(text);
+		fclose(input);
+		return false;
+	}
+	fclose(input);
+	text[size] = '\0';
+
+	// the entries, in the order of their keys, keeping the file's order
+	// among those of a key (the most common first)
+	int lines = 1;
+	for (long i = 0; i < size; i++) {
+		if (text[i] == '\n')
+			lines++;
+	}
+	TextEntry* entries = (TextEntry*)malloc(lines * sizeof(TextEntry));
+	if (entries == NULL) {
+		free(text);
+		return false;
+	}
+	int count = 0;
+	char* line = text;
+	for (int number = 0; line < text + size; number++) {
+		char* end = strchr(line, '\n');
+		if (end == NULL)
+			end = text + size;
+		*end = '\0';
+		if (end > line && end[-1] == '\r')
+			end[-1] = '\0';
+		char* hanja = strchr(line, ':');
+		if (line[0] != '#' && hanja != NULL && hanja != line) {
+			char* meaning = strchr(hanja + 1, ':');
+			TextEntry& entry = entries[count];
+			entry.key = line;
+			entry.keyLength = (int)(hanja - line);
+			entry.hanja = hanja + 1;
+			entry.hanjaLength = meaning != NULL
+				? (int)(meaning - hanja - 1) : (int)strlen(hanja + 1);
+			entry.meaning = meaning != NULL ? meaning + 1 : "";
+			entry.meaningLength = (int)strlen(entry.meaning);
+			entry.line = number;
+			if (entry.hanjaLength > 0)
+				count++;
+		}
+		line = end + 1;
+	}
+	qsort(entries, count, sizeof(TextEntry), compare_entries);
+
+	// keys, and the pool: at most the text's size, and 2 bytes of count
+	// for each key
+	int keys = 0;
+	for (int i = 0; i < count; i++) {
+		if (i == 0 || !same_key(entries[i - 1], entries[i]))
+			keys++;
+	}
+	unsigned char* table = (unsigned char*)malloc(keys * 4 + 1);
+	unsigned char* pool = (unsigned char*)malloc(size + keys * 3 + 1);
+	if (table == NULL || pool == NULL) {
+		free(table);
+		free(pool);
+		free(entries);
+		free(text);
+		return false;
+	}
+
+	unsigned poolSize = 0;
+	int key = 0;
+	for (int i = 0; i < count;) {
+		int last = i + 1;
+		while (last < count && same_key(entries[i], entries[last]))
+			last++;
+		int records = last - i;
+		if (records > 0xffff)
+			records = 0xffff;
+
+		put_u32(table + key * 4, poolSize);
+		key++;
+		memcpy(pool + poolSize, entries[i].key, entries[i].keyLength);
+		poolSize += entries[i].keyLength;
+		pool[poolSize++] = '\0';
+		pool[poolSize++] = records & 0xff;
+		pool[poolSize++] = (records >> 8) & 0xff;
+		for (int j = i; j < i + records; j++) {
+			memcpy(pool + poolSize, entries[j].hanja, entries[j].hanjaLength);
+			poolSize += entries[j].hanjaLength;
+			pool[poolSize++] = '\0';
+			memcpy(pool + poolSize, entries[j].meaning,
+				entries[j].meaningLength);
+			poolSize += entries[j].meaningLength;
+			pool[poolSize++] = '\0';
+		}
+		i = last;
+	}
+
+	unsigned char header[kBinaryHeaderSize];
+	memcpy(header, kBinaryMagic, 4);
+	put_u32(header + 4, kHanjaBinaryVersion);
+	put_u32(header + 8, key);
+	put_u32(header + 12, kBinaryHeaderSize);
+	put_u32(header + 16, kBinaryHeaderSize + key * 4);
+	put_u32(header + 20, poolSize);
+
+	bool written = false;
+	FILE* output = fopen(binaryPath, "wb");
+	if (output != NULL) {
+		written = fwrite(header, 1, sizeof(header), output) == sizeof(header)
+			&& fwrite(table, 4, key, output) == (size_t)key
+			&& fwrite(pool, 1, poolSize, output) == poolSize;
+		if (fclose(output) != 0)
+			written = false;
+		if (!written)
+			remove(binaryPath);
+	}
+
+	free(table);
+	free(pool);
+	free(entries);
+	free(text);
+	return written;
 }
 
 

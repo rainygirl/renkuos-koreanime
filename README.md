@@ -135,4 +135,8 @@ The Hanja dictionary, `data/hanja.txt`, is libhangul's `data/hanja/hanja.txt`
 (https://github.com/libhangul/libhangul, commit 717409c), unchanged:
 Copyright (c) 2005, 2006 Choe Hwanjin, under the 3-clause BSD license printed
 at the top of the file and in [LICENSE](LICENSE). (libhangul itself is LGPL;
-none of its code is used here.)
+none of its code is used here.) The package and `make install` also put
+`hanja.dic` beside it: the same dictionary in a binary form
+(`tools/compile-hanja.cpp`) that the input method searches by reading only
+the few bytes it needs, without parsing; it falls back on `hanja.txt` when
+there is none.

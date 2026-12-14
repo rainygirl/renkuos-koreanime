@@ -131,4 +131,7 @@ MIT.
 (https://github.com/libhangul/libhangul, 커밋 717409c)를 고치지 않고 그대로
 담은 것입니다. Copyright (c) 2005, 2006 Choe Hwanjin, 3조항 BSD 라이선스
 (파일 첫머리와 [LICENSE](LICENSE)에 있음). libhangul 자체는 LGPL이지만 그
-코드는 쓰지 않았습니다.
+코드는 쓰지 않았습니다. 패키지와 `make install`은 그 옆에 `hanja.dic`도
+둡니다. 같은 사전을 이진 형식으로 바꾼 것으로(`tools/compile-hanja.cpp`),
+입력기는 필요한 몇 바이트만 읽어 구문 분석 없이 찾습니다. 이 파일이 없으면
+`hanja.txt`를 씁니다.
