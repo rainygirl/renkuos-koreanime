@@ -74,6 +74,11 @@ in programs that do not say where the cursor is (Terminal).
 | Esc, Backspace | close the list, keep the Hangul |
 | any other key | keep the Hangul, then type as usual |
 
+The Hanja you pick for a word comes first the next time you convert that
+word. The input method remembers the last 2000 words in
+`~/config/settings/koreanime/hanja_choices` (a line "word, tab, Hanja" for
+each; delete the file to forget them all).
+
 Only text typed with this input method since the last click, cursor key,
 space or punctuation can be converted: the input method cannot read text
 that is already in the document.

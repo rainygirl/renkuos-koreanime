@@ -26,7 +26,10 @@
  * in data/koreanime/hanja.dic (or hanja.txt). The longest end of it that the dictionary
  * knows is taken back (Backspace) and composed again, and a candidate list
  * opens under it (B_INPUT_METHOD_LOCATION_REQUEST tells where). The keys
- * pick, Enter commits, Esc leaves the word as it was.
+ * pick, Enter commits, Esc leaves the word as it was. The Hanja picked for a
+ * word comes first the next time: the choices are kept in
+ * ~/config/settings/koreanime/hanja_choices, saved by the method's looper a
+ * moment after a pick, never on input_server's thread.
  *
  * Plain C++98: on 32-bit x86 input_server is a gcc2 program, and this add-on
  * is built with gcc2 to be loaded by it.
@@ -66,6 +69,7 @@
 
 
 using koreanime::Composer;
+using koreanime::HanjaChoices;
 using koreanime::HanjaChooser;
 using koreanime::HanjaDictionary;
 using koreanime::HanjaList;
@@ -97,6 +101,14 @@ static const uint32 kF9Key = 0x0a;			// B_F9_KEY
 static const uint32 kMsgHanjaFallback = 'KoHf';
 // to the method's looper: the preferred language changed ("korean": bool)
 static const uint32 kMsgLanguageChanged = 'KoLc';
+// to the method's looper: read the Hanja choices / a choice was made / save
+// them now
+static const uint32 kMsgLoadChoices = 'KoLh';
+static const uint32 kMsgChoiceMade = 'KoCh';
+static const uint32 kMsgSaveChoices = 'KoSh';
+// how long after a pick the choices are saved: a few picks in a row are
+// written once
+static const bigtime_t kSaveChoicesDelay = 2000000;
 
 static bool PreferredLanguageIsKorean();
 static const bigtime_t kHanjaFallbackDelay = 250000;
@@ -109,6 +121,7 @@ static const uint32 kFocusAwareView = 'Ifim';
 static const uint32 kFocusUnawareView = 'Iuim';
 
 static const char* const kSettingsName = "koreanime/settings";
+static const char* const kChoicesName = "koreanime/hanja_choices";
 // the binary form first, the text one when there is none
 static const char* const kHanjaNames[2] = {
 	"koreanime/hanja.dic", "koreanime/hanja.txt"
@@ -123,11 +136,13 @@ class KoreanInputMethod;
 class MethodLooper : public BLooper {
 public:
 								MethodLooper(KoreanInputMethod* method);
+	virtual						~MethodLooper();
 
 	virtual	void				MessageReceived(BMessage* message);
 
 private:
 			KoreanInputMethod*	fMethod;
+			BMessageRunner*		fSaveRunner;
 };
 
 
@@ -148,6 +163,8 @@ public:
 			void				HanjaFallback(int32 serial);
 			void				FocusChanged(const BMessenger& view);
 			void				LanguageChanged(bool korean);
+			void				LoadChoices();
+			void				SaveChoices();
 
 private:
 			void				_DropState();
@@ -223,6 +240,9 @@ private:
 			HanjaDictionary		fDictionary;
 			HanjaList			fCandidates;
 			HanjaChooser		fChooser;
+			// the Hanja picked for words; read and saved by fLooper
+			HanjaChoices*		fChoices;
+			bool				fChoicesChanged;
 			HanjaWindow*		fHanjaWindow;
 			BMessageRunner*		fFallbackRunner;
 			BMessenger			fIndicator;
@@ -259,8 +279,15 @@ instantiate_input_method()
 MethodLooper::MethodLooper(KoreanInputMethod* method)
 	:
 	BLooper(koreanime::kMethodLooperName),
-	fMethod(method)
+	fMethod(method),
+	fSaveRunner(NULL)
 {
+}
+
+
+MethodLooper::~MethodLooper()
+{
+	delete fSaveRunner;
 }
 
 
@@ -293,6 +320,21 @@ MethodLooper::MessageReceived(BMessage* message)
 			break;
 		case kMsgLanguageChanged:
 			fMethod->LanguageChanged(message->GetBool("korean", false));
+			break;
+		case kMsgLoadChoices:
+			fMethod->LoadChoices();
+			break;
+		case kMsgChoiceMade:
+			if (fSaveRunner == NULL) {
+				BMessage save(kMsgSaveChoices);
+				fSaveRunner = new BMessageRunner(BMessenger(this), &save,
+					kSaveChoicesDelay, 1);
+			}
+			break;
+		case kMsgSaveChoices:
+			delete fSaveRunner;
+			fSaveRunner = NULL;
+			fMethod->SaveChoices();
 			break;
 		case kMsgHanjaFallback:
 		{
@@ -337,6 +379,8 @@ KoreanInputMethod::KoreanInputMethod()
 	fWordCount(0),
 	fHanjaSerial(0),
 	fListPlaced(false),
+	fChoices(new HanjaChoices()),
+	fChoicesChanged(false),
 	fHanjaWindow(NULL),
 	fFallbackRunner(NULL),
 	fFocusLock("koreanime focus"),
@@ -356,6 +400,7 @@ KoreanInputMethod::KoreanInputMethod()
 
 	fLooper = new MethodLooper(this);
 	fLooper->Run();
+	fLooper->PostMessage(kMsgLoadChoices);
 
 	_UpdateLook();
 
@@ -395,6 +440,10 @@ KoreanInputMethod::~KoreanInputMethod()
 
 	if (fLooper->Lock())
 		fLooper->Quit();
+
+	// a pick not saved yet
+	SaveChoices();
+	delete fChoices;
 }
 
 
@@ -752,6 +801,61 @@ KoreanInputMethod::SetLayout(int32 layout)
 	fLayout = layout;
 	_SaveSettings();
 	_UpdateLook();
+}
+
+
+static bool
+choices_path(BPath* path)
+{
+	return find_directory(B_USER_SETTINGS_DIRECTORY, path) == B_OK
+		&& path->Append(kChoicesName) == B_OK;
+}
+
+
+/*!	Reads the Hanja choices, on the looper: the file is read and parsed
+	without the lock, which only guards the swap.
+*/
+void
+KoreanInputMethod::LoadChoices()
+{
+	BPath path;
+	if (!choices_path(&path))
+		return;
+	HanjaChoices* loaded = new HanjaChoices();
+	if (!loaded->Load(path.Path())) {
+		delete loaded;
+		return;
+	}
+	BAutolock _(fLock);
+	// a pick made before the file was read wins over it
+	if (fChoices->Count() == 0) {
+		delete fChoices;
+		fChoices = loaded;
+	} else
+		delete loaded;
+}
+
+
+/*!	Writes the Hanja choices when they changed, on the looper (and once more
+	when the method goes away): only the copy into text holds the lock.
+*/
+void
+KoreanInputMethod::SaveChoices()
+{
+	char* text;
+	{
+		BAutolock _(fLock);
+		if (!fChoicesChanged)
+			return;
+		fChoicesChanged = false;
+		text = fChoices->Flatten();
+	}
+	BPath path;
+	BPath parent;
+	if (text != NULL && choices_path(&path) && path.GetParent(&parent) == B_OK
+		&& create_directory(parent.Path(), 0755) == B_OK)
+		HanjaChoices::Write(path.Path(), text);
+	free(text);
 }
 
 
@@ -1282,7 +1386,7 @@ KoreanInputMethod::_StartHanja(BList* outList)
 
 	fCandidates.Clear();
 	int32 length = koreanime::FindHanja(fDictionary, word, count,
-		&fCandidates);
+		&fCandidates, fChoices);
 	if (length == 0)
 		return false;
 
@@ -1423,6 +1527,19 @@ KoreanInputMethod::_FinishHanja(BList* outList, bool choose)
 	_AddChangedText(outList, text, true);
 	_AddStopped(outList);
 	free(text);
+
+	// remember the pick for the word it replaced, and have the looper save
+	// it a little later
+	if (candidate != NULL) {
+		char word[kMaxHanjaWord * 4 + 1];
+		int32 wordLength = 0;
+		for (int32 i = keep; i < fWordCount; i++)
+			wordLength += koreanime::EncodeUTF8(fWord[i], word + wordLength);
+		word[wordLength] = '\0';
+		fChoices->Remember(word, candidate->hanja);
+		fChoicesChanged = true;
+		fLooper->PostMessage(kMsgChoiceMade);
+	}
 
 	// other views have the word as text: replace its end
 	if (candidate != NULL) {

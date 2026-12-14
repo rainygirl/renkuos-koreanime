@@ -54,6 +54,9 @@ public:
 			bool				Add(const char* hanja, int hanjaLength,
 									const char* meaning, int meaningLength,
 									int length);
+	// Moves the candidate at `from` to `to` (not after it), shifting those
+	// between down by one.
+			void				Move(int from, int to);
 
 private:
 								HanjaList(const HanjaList&);
@@ -129,15 +132,57 @@ static const unsigned kHanjaBinaryVersion = 1;
 bool CompileHanja(const char* textPath, const char* binaryPath);
 
 
+// The Hanja picked for words, remembered so that the same choice comes
+// first the next time: at most `capacity` words, the least recently picked
+// forgotten first. Saved as text, a line "word<TAB>hanja" for each, the
+// least recent first.
+class HanjaChoices {
+public:
+	static const int	kDefaultCapacity = 2000;
+
+								HanjaChoices(int capacity = kDefaultCapacity);
+								~HanjaChoices();
+
+			void				Clear();
+			int					Count() const { return fCount; }
+
+	// Notes that `hanja` was picked for `word` (both UTF-8).
+			void				Remember(const char* word, const char* hanja);
+	// The Hanja last picked for `word`, or NULL.
+			const char*			Find(const char* word) const;
+
+	// Reads the choices saved in `path`, replacing those remembered.
+			bool				Load(const char* path);
+	// The text to save: a malloc()ed string the caller frees, or NULL.
+			char*				Flatten() const;
+	// Writes `text` to `path` through a temporary file, so that a crash
+	// leaves the old one whole.
+	static	bool				Write(const char* path, const char* text);
+
+private:
+								HanjaChoices(const HanjaChoices&);
+			HanjaChoices&		operator=(const HanjaChoices&);
+
+			void				_Remove(int index);
+
+			char**				fWords;
+			char**				fHanja;
+			int					fCount;
+			int					fCapacity;
+};
+
+
 // Longest word the lookups try, in syllables.
 static const int kMaxHanjaWord = 8;
 
 // Finds the candidates for the end of `syllables` (`count` code points,
 // oldest first): those for the longest suffix that the dictionary knows
 // first, then those for each shorter one, down to the last syllable alone.
-// Returns the length of the longest suffix found, or 0 when there is none.
+// Among those of a suffix, the one last picked for it, from `choices`,
+// comes first. Returns the length of the longest suffix found, or 0 when
+// there is none.
 int FindHanja(const HanjaDictionary& dictionary, const unsigned* syllables,
-	int count, HanjaList* list);
+	int count, HanjaList* list, const HanjaChoices* choices = NULL);
 
 
 // Which candidate is picked, a page of nine at a time.

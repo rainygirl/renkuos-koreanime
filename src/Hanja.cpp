@@ -134,6 +134,17 @@ HanjaList::Add(const char* hanja, int hanjaLength, const char* meaning,
 }
 
 
+void
+HanjaList::Move(int from, int to)
+{
+	if (from <= to || from >= fCount || to < 0)
+		return;
+	HanjaCandidate item = fItems[from];
+	memmove(fItems + to + 1, fItems + to, (from - to) * sizeof(HanjaCandidate));
+	fItems[to] = item;
+}
+
+
 // #pragma mark - HanjaDictionary
 
 
@@ -637,9 +648,194 @@ CompileHanja(const char* textPath, const char* binaryPath)
 // #pragma mark -
 
 
+// #pragma mark - HanjaChoices
+
+
+HanjaChoices::HanjaChoices(int capacity)
+	:
+	fWords(NULL),
+	fHanja(NULL),
+	fCount(0),
+	fCapacity(capacity > 0 ? capacity : 1)
+{
+}
+
+
+HanjaChoices::~HanjaChoices()
+{
+	Clear();
+	free(fWords);
+	free(fHanja);
+}
+
+
+void
+HanjaChoices::Clear()
+{
+	for (int i = 0; i < fCount; i++) {
+		free(fWords[i]);
+		free(fHanja[i]);
+	}
+	fCount = 0;
+}
+
+
+void
+HanjaChoices::_Remove(int index)
+{
+	free(fWords[index]);
+	free(fHanja[index]);
+	memmove(fWords + index, fWords + index + 1,
+		(fCount - index - 1) * sizeof(char*));
+	memmove(fHanja + index, fHanja + index + 1,
+		(fCount - index - 1) * sizeof(char*));
+	fCount--;
+}
+
+
+// Neither may hold what separates the fields and lines of the file.
+static bool
+valid_choice(const char* text)
+{
+	return text != NULL && text[0] != '\0' && strlen(text) < 256
+		&& strpbrk(text, "\t\r\n") == NULL;
+}
+
+
+void
+HanjaChoices::Remember(const char* word, const char* hanja)
+{
+	if (!valid_choice(word) || !valid_choice(hanja))
+		return;
+
+	for (int i = fCount - 1; i >= 0; i--) {
+		if (strcmp(fWords[i], word) == 0) {
+			_Remove(i);
+			break;
+		}
+	}
+	if (fCount == fCapacity)
+		_Remove(0);
+
+	if (fWords == NULL) {
+		fWords = (char**)malloc(fCapacity * sizeof(char*));
+		fHanja = (char**)malloc(fCapacity * sizeof(char*));
+		if (fWords == NULL || fHanja == NULL) {
+			free(fWords);
+			free(fHanja);
+			fWords = fHanja = NULL;
+			return;
+		}
+	}
+	char* wordCopy = copy_string(word, (int)strlen(word));
+	char* hanjaCopy = copy_string(hanja, (int)strlen(hanja));
+	if (wordCopy == NULL || hanjaCopy == NULL) {
+		free(wordCopy);
+		free(hanjaCopy);
+		return;
+	}
+	fWords[fCount] = wordCopy;
+	fHanja[fCount] = hanjaCopy;
+	fCount++;
+}
+
+
+const char*
+HanjaChoices::Find(const char* word) const
+{
+	for (int i = fCount - 1; i >= 0; i--) {
+		if (strcmp(fWords[i], word) == 0)
+			return fHanja[i];
+	}
+	return NULL;
+}
+
+
+bool
+HanjaChoices::Load(const char* path)
+{
+	FILE* file = fopen(path, "r");
+	if (file == NULL)
+		return false;
+	Clear();
+	char line[kLineSize];
+	while (fgets(line, sizeof(line), file) != NULL) {
+		size_t length = strlen(line);
+		while (length > 0 && (line[length - 1] == '\n'
+				|| line[length - 1] == '\r'))
+			line[--length] = '\0';
+		char* tab = strchr(line, '\t');
+		if (line[0] == '#' || tab == NULL)
+			continue;
+		*tab = '\0';
+		Remember(line, tab + 1);
+	}
+	fclose(file);
+	return true;
+}
+
+
+char*
+HanjaChoices::Flatten() const
+{
+	static const char kHeader[] = "# koreanime: the Hanja last picked for "
+		"each word, the least recent first\n";
+	size_t size = sizeof(kHeader);
+	for (int i = 0; i < fCount; i++)
+		size += strlen(fWords[i]) + strlen(fHanja[i]) + 2;
+	char* text = (char*)malloc(size);
+	if (text == NULL)
+		return NULL;
+	strcpy(text, kHeader);
+	char* end = text + strlen(text);
+	for (int i = 0; i < fCount; i++) {
+		size_t length = strlen(fWords[i]);
+		memcpy(end, fWords[i], length);
+		end += length;
+		*end++ = '\t';
+		length = strlen(fHanja[i]);
+		memcpy(end, fHanja[i], length);
+		end += length;
+		*end++ = '\n';
+	}
+	*end = '\0';
+	return text;
+}
+
+
+bool
+HanjaChoices::Write(const char* path, const char* text)
+{
+	size_t pathLength = strlen(path);
+	char* temporary = (char*)malloc(pathLength + 5);
+	if (temporary == NULL)
+		return false;
+	memcpy(temporary, path, pathLength);
+	strcpy(temporary + pathLength, ".new");
+
+	FILE* file = fopen(temporary, "w");
+	bool written = false;
+	if (file != NULL) {
+		size_t length = strlen(text);
+		written = fwrite(text, 1, length, file) == length;
+		if (fclose(file) != 0)
+			written = false;
+		if (written)
+			written = rename(temporary, path) == 0;
+		if (!written)
+			remove(temporary);
+	}
+	free(temporary);
+	return written;
+}
+
+
+// #pragma mark -
+
+
 int
 FindHanja(const HanjaDictionary& dictionary, const unsigned* syllables,
-	int count, HanjaList* list)
+	int count, HanjaList* list, const HanjaChoices* choices)
 {
 	int longest = 0;
 	int first = count > kMaxHanjaWord ? count - kMaxHanjaWord : 0;
@@ -649,8 +845,20 @@ FindHanja(const HanjaDictionary& dictionary, const unsigned* syllables,
 		for (int i = from; i < count; i++)
 			length += EncodeUTF8(syllables[i], key + length);
 		key[length] = '\0';
-		if (dictionary.Lookup(key, count - from, list) > 0 && longest == 0)
+		int start = list->Count();
+		int added = dictionary.Lookup(key, count - from, list);
+		if (added > 0 && longest == 0)
 			longest = count - from;
+
+		// the one picked last time comes first
+		const char* picked = choices != NULL && added > 1
+			? choices->Find(key) : NULL;
+		for (int i = start + 1; picked != NULL && i < start + added; i++) {
+			if (strcmp(list->ItemAt(i).hanja, picked) == 0) {
+				list->Move(i, start);
+				break;
+			}
+		}
 	}
 	return longest;
 }

@@ -452,6 +452,79 @@ TestHanja()
 }
 
 
+// Remembered choices: first next time, bounded, saved and read back.
+static void
+TestChoices()
+{
+	HanjaChoices choices(3);
+	Check(choices.Find("한국") == NULL, "choices: nothing at first");
+	choices.Remember("한국", "寒菊");
+	choices.Remember("가", "家");
+	Check(choices.Find("한국") != NULL
+		&& strcmp(choices.Find("한국"), "寒菊") == 0, "choices: remembered");
+	choices.Remember("한국", "韓國");
+	Check(choices.Count() == 2 && strcmp(choices.Find("한국"), "韓國") == 0,
+		"choices: the last pick replaces the one before");
+	choices.Remember("민국", "民國");
+	choices.Remember("한", "漢");
+	Check(choices.Count() == 3 && choices.Find("가") == NULL
+		&& choices.Find("한국") != NULL,
+		"choices: the least recently picked goes when full");
+	choices.Remember("bad\tword", "X");
+	choices.Remember("word", "");
+	Check(choices.Count() == 3, "choices: tabs and empty ones are refused");
+
+	const char* directory = getenv("TMPDIR");
+	char path[512];
+	snprintf(path, sizeof(path), "%s/koreanime-choices-test",
+		directory != NULL ? directory : "/tmp");
+	char* text = choices.Flatten();
+	Check(text != NULL && HanjaChoices::Write(path, text),
+		"choices: written");
+	free(text);
+	HanjaChoices loaded(2);
+	Check(loaded.Load(path) && loaded.Count() == 2
+		&& loaded.Find("민국") != NULL && loaded.Find("한") != NULL
+		&& loaded.Find("한국") == NULL,
+		"choices: read back, the most recent that fit");
+	remove(path);
+	HanjaChoices missing;
+	Check(!missing.Load(path) && missing.Count() == 0,
+		"choices: no file, no choices");
+
+	// in the lookups: first among those of its word only
+	snprintf(path, sizeof(path), "%s/koreanime-choices-dict.txt",
+		directory != NULL ? directory : "/tmp");
+	FILE* file = fopen(path, "w");
+	if (file == NULL)
+		return;
+	fputs("국:國:\n국:局:\n한:韓:\n한:漢:\n"
+		"한국:韓國:\n한국:寒菊:\n", file);
+	fclose(file);
+	HanjaDictionary dictionary;
+	dictionary.Open(path);
+	HanjaChoices picked;
+	picked.Remember("한국", "寒菊");
+	picked.Remember("국", "局");
+	picked.Remember("한", "없음");
+	unsigned word[2] = { 0xD55C, 0xAD6D };	// 한국
+	HanjaList list;
+	char described[256];
+	FindHanja(dictionary, word, 2, &list, &picked);
+	Describe(list, described, sizeof(described));
+	Check(strcmp(described, "寒菊/2 韓國/2 局/1 國/1") == 0,
+		"choices: picked ones first among their word's");
+	list.Clear();
+	FindHanja(dictionary, word + 1, 1, &list, &picked);
+	FindHanja(dictionary, word, 1, &list, &picked);
+	Describe(list, described, sizeof(described));
+	Check(strcmp(described, "局/1 國/1 韓/1 漢/1") == 0,
+		"choices: a choice not in the list changes nothing");
+	dictionary.Close();
+	remove(path);
+}
+
+
 int
 main()
 {
@@ -523,6 +596,7 @@ main()
 	Expect3("kfB", "가?");
 
 	TestHanja();
+	TestChoices();
 
 	if (sFailures > 0) {
 		printf("%d failed\n", sFailures);
