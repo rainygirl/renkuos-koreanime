@@ -1,0 +1,28 @@
+name		koreanime
+version		@VERSION@
+architecture	@ARCH@
+summary		"Korean input method (2-beolsik, 3-beolsik final, Hanja) for RenkuOS"
+description	"Type Hangul in RenkuOS's applications, in Terminal and in R Chromium, where web pages get proper composition events (KeyboardEvent.isComposing). 2-beolsik or 3-beolsik final layout. Convert to Hanja with the 한자 key or F9: a list of candidates opens under the word, and the Hanja you pick for a word comes first the next time. Switch Korean and English with the 한/영 key, a tap of the right Alt key or Shift+Space; Deskbar shows the mode with an icon that scales with the screen. The input method turns itself on after every boot, and installing it also switches the interface language to Korean unless it already is; koreanime-setup --english switches back to English, and koreanime-setup restores the Korean settings it replaced."
+packager	"RENKU <renku@localhost>"
+vendor		"RENKU"
+copyrights {
+	"2026 rainygirl"
+}
+licenses {
+	"MIT"
+	"BSD (3-clause)"
+}
+provides {
+	koreanime = @PROVIDES_VERSION@
+	cmd:koreanime_setup = @PROVIDES_VERSION@
+}
+requires {
+	haiku
+	noto_sans_cjk_kr
+}
+urls {
+	"https://github.com/rainygirl/renkuos-koreanime"
+}
+post-install-scripts {
+	"boot/post-install/koreanime.sh"
+}

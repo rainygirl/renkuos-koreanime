@@ -132,6 +132,24 @@ make uninstall
 make test          # the composer's and the Hanja lookup's tests
 ```
 
+### Packages
+
+The packages are cross-built on a Linux or macOS host with Docker, in
+containers that hold a RenkuOS build tree for each architecture (see the
+top of each script for the paths it expects):
+
+```sh
+tools/cross-arm64.sh        # or cross-x86_64.sh, cross-x86_gcc2.sh: dist/<arch>/
+tools/make-hpkg.sh arm64    # dist/koreanime-<version>-arm64.hpkg
+```
+
+`make-hpkg.sh <arch> [version]` lays out the package -- the input method,
+the Deskbar indicator, koreanime-setup, the Hanja dictionary, the
+post-install script (`package/post-install.sh`) and this documentation --
+fills in `package/PackageInfo.in` and runs RenkuOS's `package` tool (its
+Linux build, in the container named by `CONTAINER`, at `PACKAGE_TOOL`). The
+version comes from `package/VERSION` unless given.
+
 ## AI disclosure
 
 Parts of this input method were developed with the assistance of AI coding

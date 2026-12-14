@@ -127,6 +127,23 @@ make uninstall
 make test          # 조합기와 한자 찾기 테스트
 ```
 
+### 패키지
+
+패키지는 Linux나 macOS 호스트에서 Docker로 크로스 빌드합니다. 아키텍처마다
+RenkuOS 빌드 트리가 있는 컨테이너를 씁니다(각 스크립트 첫머리에 필요한 경로가
+있습니다).
+
+```sh
+tools/cross-arm64.sh        # 또는 cross-x86_64.sh, cross-x86_gcc2.sh: dist/<arch>/
+tools/make-hpkg.sh arm64    # dist/koreanime-<버전>-arm64.hpkg
+```
+
+`make-hpkg.sh <arch> [버전]`은 입력기, Deskbar 표시기, koreanime-setup, 한자
+사전, 설치 후 스크립트(`package/post-install.sh`)와 이 문서로 패키지 트리를
+만들고, `package/PackageInfo.in`을 채워 RenkuOS의 `package` 도구(`CONTAINER`
+컨테이너 안의 Linux용 빌드, 경로는 `PACKAGE_TOOL`)로 묶습니다. 버전을 주지
+않으면 `package/VERSION`을 씁니다.
+
 ## AI 사용 고지
 
 이 입력기의 일부는 AI 코딩 도구(Anthropic Claude)의 도움을 받아
