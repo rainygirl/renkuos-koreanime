@@ -48,6 +48,7 @@
 #include <Menu.h>
 #include <MenuItem.h>
 #include <Message.h>
+#include <MessageFilter.h>
 #include <MessageRunner.h>
 #include <Messenger.h>
 #include <OS.h>
@@ -95,6 +96,13 @@ static const uint32 kF9Key = 0x0a;			// B_F9_KEY
 static const uint32 kMsgHanjaFallback = 'KoHf';
 static const bigtime_t kHanjaFallbackDelay = 250000;
 
+// What a window sends input_server when it is activated or its focus view
+// changes while it is active (IS_FOCUS_IM_AWARE_VIEW and
+// IS_UNFOCUS_IM_AWARE_VIEW of headers/private/input/InputServerTypes.h),
+// with the new focus view in "view".
+static const uint32 kFocusAwareView = 'Ifim';
+static const uint32 kFocusUnawareView = 'Iuim';
+
 static const char* const kSettingsName = "koreanime/settings";
 static const char* const kHanjaName = "koreanime/hanja.txt";
 
@@ -130,8 +138,13 @@ public:
 			void				SetIndicator(const BMessenger& indicator);
 			void				LocationReceived(BMessage* message);
 			void				HanjaFallback(int32 serial);
+			void				FocusChanged(const BMessenger& view);
 
 private:
+			void				_DropState();
+			void				_CheckFocus();
+			void				_WatchFocus();
+			void				_UnwatchFocus();
 			filter_result		_Filter(BMessage* message, BList* outList);
 			void				_ToggleMode(BList* outList);
 			void				_UpdateLook();
@@ -202,6 +215,16 @@ private:
 			HanjaWindow*		fHanjaWindow;
 			BMessageRunner*		fFallbackRunner;
 			BMessenger			fIndicator;
+			// The focus view as input_server was last told (by a filter on
+			// its application looper), and the one the method's state --
+			// composition, fRecent, a conversion -- belongs to.
+			BLocker				fFocusLock;
+			BMessenger			fFocusView;
+			bool				fFocusKnown;
+			BMessenger			fStateView;
+			bool				fStateViewValid;
+			BMessageFilter*		fFocusFilters[2];
+			bool				fWatchingFocus;
 			thread_id			fActivateThread;
 			thread_id			fDeskbarThread;
 			volatile bool		fQuitting;
@@ -301,10 +324,17 @@ KoreanInputMethod::KoreanInputMethod()
 	fListPlaced(false),
 	fHanjaWindow(NULL),
 	fFallbackRunner(NULL),
+	fFocusLock("koreanime focus"),
+	fFocusKnown(false),
+	fStateViewValid(false),
+	fWatchingFocus(false),
 	fActivateThread(-1),
 	fDeskbarThread(-1),
 	fQuitting(false)
 {
+	fFocusFilters[0] = NULL;
+	fFocusFilters[1] = NULL;
+
 	_LoadSettings();
 
 	fLooper = new MethodLooper(this);
@@ -334,6 +364,8 @@ KoreanInputMethod::~KoreanInputMethod()
 		wait_for_thread(fActivateThread, &result);
 	if (fDeskbarThread >= 0)
 		wait_for_thread(fDeskbarThread, &result);
+
+	_UnwatchFocus();
 
 	SetMenu(NULL, BMessenger());
 	delete fMenu;
@@ -365,6 +397,8 @@ int32
 KoreanInputMethod::_ActivateThread(void* data)
 {
 	KoreanInputMethod* self = (KoreanInputMethod*)data;
+
+	self->_WatchFocus();
 
 	// input_server loads add-ons before it is ready to switch methods
 	for (int32 wait = 0; wait < 30 && !self->fQuitting; wait++)
@@ -425,16 +459,139 @@ void
 KoreanInputMethod::CompositionDropped()
 {
 	BAutolock _(fLock);
+	_DropState();
+}
+
+
+/*!	Forgets the composition, the text remembered before the caret and a
+	conversion, sending nothing: the view they belong to ended them itself
+	(B_INPUT_METHOD_STOPPED), or it is not the focus any more. Whatever the
+	view shows stays as it is.
+*/
+void
+KoreanInputMethod::_DropState()
+{
 	fComposer.Reset();
 	fComposing = false;
 	fShown = 0;
 	_Forget();
 	if (fConverting) {
-		// the view ended it: the word stays as it is
 		fConverting = false;
+		fWordCount = 0;
 		if (fHanjaWindow != NULL)
 			fHanjaWindow->HideList();
 	}
+}
+
+
+static KoreanInputMethod* sFocusMethod = NULL;
+
+
+// On input_server's application looper: a window says which view has the
+// focus now. Plain hook, so that libbe can delete the filter by itself.
+static filter_result
+focus_filter(BMessage* message, BHandler** /*target*/,
+	BMessageFilter* /*filter*/)
+{
+	BMessenger view;
+	if (message->FindMessenger("view", &view) != B_OK)
+		view = BMessenger();
+	KoreanInputMethod* method = sFocusMethod;
+	if (method != NULL)
+		method->FocusChanged(view);
+	return B_DISPATCH_MESSAGE;
+}
+
+
+/*!	Only records the view, under a lock that is never held for longer:
+	input_server's looper waits for nothing here. Filter() compares it with
+	the view the state belongs to before it handles the next event.
+*/
+void
+KoreanInputMethod::FocusChanged(const BMessenger& view)
+{
+	BAutolock _(fFocusLock);
+	fFocusView = view;
+	fFocusKnown = true;
+}
+
+
+/*!	The method's state belongs to the view that had the focus when it was
+	made. Events go to the focus, so once that is another view -- another
+	window was activated, the window was closed, its application quit or was
+	killed -- the state must go: ending a composition or a conversion there
+	would put a syllable or a whole word into the wrong text (R Chromium got
+	the word of a conversion left open in a window that had been closed, in
+	front of what was typed next), and Hanja would take back text that is not
+	before the caret. BTextView says so itself on deactivation (STOPPED),
+	R Chromium only when its page focus changes.
+*/
+void
+KoreanInputMethod::_CheckFocus()
+{
+	BMessenger focus;
+	bool known;
+	{
+		BAutolock _(fFocusLock);
+		focus = fFocusView;
+		known = fFocusKnown;
+	}
+	if (!known)
+		return;
+
+	if (focus != fStateView) {
+		_DropState();
+		fStateView = focus;
+		fStateViewValid = focus.IsValid();
+		return;
+	}
+
+	// gone without another window taking the focus
+	if (fStateViewValid && (fComposing || fConverting || fRecentCount > 0
+			|| !fComposer.IsEmpty()) && !fStateView.IsValid()) {
+		_DropState();
+		fStateViewValid = false;
+	}
+}
+
+
+void
+KoreanInputMethod::_WatchFocus()
+{
+	if (be_app == NULL)
+		return;
+	for (int32 attempt = 0; attempt < 50 && !fQuitting; attempt++) {
+		if (be_app->LockWithTimeout(100000) != B_OK)
+			continue;
+		fFocusFilters[0] = new BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE,
+			kFocusAwareView, focus_filter);
+		fFocusFilters[1] = new BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE,
+			kFocusUnawareView, focus_filter);
+		sFocusMethod = this;
+		be_app->AddCommonFilter(fFocusFilters[0]);
+		be_app->AddCommonFilter(fFocusFilters[1]);
+		fWatchingFocus = true;
+		be_app->Unlock();
+		return;
+	}
+}
+
+
+void
+KoreanInputMethod::_UnwatchFocus()
+{
+	if (!fWatchingFocus)
+		return;
+	sFocusMethod = NULL;
+	if (be_app->LockWithTimeout(2000000) != B_OK)
+		return;
+	for (int32 i = 0; i < 2; i++) {
+		be_app->RemoveCommonFilter(fFocusFilters[i]);
+		delete fFocusFilters[i];
+		fFocusFilters[i] = NULL;
+	}
+	fWatchingFocus = false;
+	be_app->Unlock();
 }
 
 
@@ -1005,19 +1162,27 @@ KoreanInputMethod::_StartHanja(BList* outList)
 	if (length == 0)
 		return false;
 
+	int32 committed = length - (preedit != 0 ? 1 : 0);
+	// When the word is the syllable being composed, it stays where it is:
+	// in the composition of an aware view, typed in another one. Nothing is
+	// taken back.
+	bool keep = committed == 0 && preedit != 0 && fComposing
+		&& fShown == preedit;
+
 	// take the word back: the syllable being composed ...
 	if (preedit != 0) {
 		fComposer.Reset();
-		if (fComposing) {
-			_AddChanged(outList, 0, true);
-			_AddStopped(outList);
+		if (!keep) {
+			if (fComposing) {
+				_AddChanged(outList, 0, true);
+				_AddStopped(outList);
+			}
+			if (fShown != 0)
+				_AddDirectKey(outList, 0);
 		}
-		if (fShown != 0)
-			_AddDirectKey(outList, 0);
 		fShown = 0;
 	}
 	// ... and what was committed of it
-	int32 committed = length - (preedit != 0 ? 1 : 0);
 	for (int32 i = 0; i < committed; i++)
 		_AddBackspace(outList);
 	fRecentCount -= committed;
@@ -1032,14 +1197,16 @@ KoreanInputMethod::_StartHanja(BList* outList)
 	text[textLength] = '\0';
 
 	// aware views compose it again and say where it is ...
-	_AddStarted(outList);
+	if (!keep)
+		_AddStarted(outList);
 	_AddChangedText(outList, text, false);
 	BMessage* request = new BMessage(B_INPUT_METHOD_EVENT);
 	request->AddInt32("be:opcode", B_INPUT_METHOD_LOCATION_REQUEST);
 	request->AddBool("be:inline_only", true);
 	outList->AddItem(request);
 	// ... other views get it typed again
-	_AddDirectText(outList, text);
+	if (!keep)
+		_AddDirectText(outList, text);
 
 	fConverting = true;
 	fChooser.SetCount(fCandidates.Count());
@@ -1231,6 +1398,8 @@ KoreanInputMethod::Filter(BMessage* message, BList* outList)
 {
 	BAutolock _(fLock);
 	fKeyPending = false;
+
+	_CheckFocus();
 
 	if (fConverting) {
 		filter_result result;
