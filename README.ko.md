@@ -127,6 +127,13 @@ make uninstall
 make test          # 조합기와 한자 찾기 테스트
 ```
 
+`test/e2e.sh`는 설치된 입력기를 처음부터 끝까지 시험합니다. 잠시 input_server에
+시험용 키보드 장치(test/keyinject)를 더하고, 작은 시험 프로그램에 글자를 쳐서
+결과를 확인합니다 -- 한자 변환, 프로그램이 끝났을 때 열려 있던 목록, 기억한
+선택. RenkuOS 기기에서 바로 돌리거나 다른 기기에서 ssh로 돌립니다
+(`test/e2e.sh user@host [-p 포트] [-i 키] [-b dist/<arch>/test]`). 끝나면 장치를
+지우고 input_server를 다시 시작합니다.
+
 ### 패키지
 
 패키지는 Linux나 macOS 호스트에서 Docker로 크로스 빌드합니다. 아키텍처마다

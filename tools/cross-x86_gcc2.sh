@@ -74,4 +74,27 @@ ${HOST_CXX:-c++} -O2 -Wall -Isrc -o build/compile-hanja tools/compile-hanja.cpp 
 	src/Hanja.cpp src/Hangul.cpp
 build/compile-hanja data/hanja.txt "$OUT/hanja.dic"
 
+# the end-to-end test tools (test/e2e.sh -b dist/x86_gcc2/test), not
+# packaged
+mkdir -p "$OUT/test"
+for f in KeyInject keyinj KeyTarget; do
+	$CC -c test/keyinject/$f.cpp $CFLAGS $INCLUDES -o build/x86_gcc2/$f.o
+done
+$CC -pipe -march=pentium -shared -nostdlib -Xlinker --no-undefined \
+	-Xlinker -soname=KeyInject -o "$OUT/test/KeyInject" \
+	"$O/system/glue/arch/x86/crti.o" "$GCCLIB/crtbeginS.o" \
+	"$O/system/glue/init_term_dyn.o" build/x86_gcc2/KeyInject.o \
+	"$O/kits/libbe.so" "$O/servers/input/input_server" \
+	"$O/system/libroot/libroot.so" "$LIBGCC" \
+	"$GCCLIB/crtendS.o" "$O/system/glue/arch/x86/crtn.o"
+for f in keyinj KeyTarget; do
+	$CC -pipe -march=pentium -nostdlib -Xlinker --no-undefined \
+		-Xlinker -soname=_APP_ -o "$OUT/test/$f" \
+		"$O/system/glue/arch/x86/crti.o" "$GCCLIB/crtbeginS.o" \
+		"$O/system/glue/start_dyn.o" "$O/system/glue/init_term_dyn.o" \
+		build/x86_gcc2/$f.o "$O/kits/libbe.so" \
+		"$O/system/libroot/libroot.so" "$LIBGCC" \
+		"$GCCLIB/crtendS.o" "$O/system/glue/arch/x86/crtn.o"
+done
+
 ls -l "$OUT"

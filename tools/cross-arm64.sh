@@ -78,4 +78,24 @@ ${HOST_CXX:-c++} -O2 -Wall -Isrc -o build/compile-hanja tools/compile-hanja.cpp 
 	src/Hanja.cpp src/Hangul.cpp
 build/compile-hanja data/hanja.txt "$OUT/hanja.dic"
 
+# the end-to-end test tools (test/e2e.sh -b dist/arm64/test), not packaged
+mkdir -p "$OUT/test"
+for f in KeyInject keyinj KeyTarget; do
+	$CC -c test/keyinject/$f.cpp $CFLAGS $INCLUDES -o build/arm64/$f.o
+done
+$CC -pipe -shared -nostdlib -Xlinker --no-undefined \
+	-Xlinker -soname=KeyInject -o "$OUT/test/KeyInject" \
+	"$O/system/glue/arch/arm64/crti.o" "$GCCLIB/crtbeginS.o" \
+	"$O/system/glue/init_term_dyn.o" build/arm64/KeyInject.o \
+	"$O/kits/libbe.so" "$O/servers/input/input_server" $LIBS \
+	"$GCCLIB/crtendS.o" "$O/system/glue/arch/arm64/crtn.o"
+for f in keyinj KeyTarget; do
+	$CC -pipe -nostdlib -Xlinker --no-undefined \
+		-Xlinker -soname=_APP_ -o "$OUT/test/$f" \
+		"$O/system/glue/arch/arm64/crti.o" "$GCCLIB/crtbeginS.o" \
+		"$O/system/glue/start_dyn.o" "$O/system/glue/init_term_dyn.o" \
+		build/arm64/$f.o "$O/kits/libbe.so" $LIBS \
+		"$GCCLIB/crtendS.o" "$O/system/glue/arch/arm64/crtn.o"
+done
+
 ls -l "$OUT"

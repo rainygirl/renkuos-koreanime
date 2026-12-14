@@ -41,4 +41,15 @@ ${HOST_CXX:-c++} -O2 -Wall -Isrc -o build/compile-hanja tools/compile-hanja.cpp 
 	src/Hanja.cpp src/Hangul.cpp
 build/compile-hanja data/hanja.txt "$OUT/hanja.dic"
 
+# the end-to-end test tools (test/e2e.sh -b dist/x86_64/test), not
+# packaged; KeyInject leaves BInputServerDevice to input_server, as above
+mkdir -p "$OUT/test"
+for f in KeyInject keyinj KeyTarget; do
+	$CXX -c test/keyinject/$f.cpp $FLAGS -o build/x86_64/$f.o
+done
+$CXX -shared -o "$OUT/test/KeyInject" -Wl,-soname,KeyInject $LINK \
+	build/x86_64/KeyInject.o -lbe
+$CXX -o "$OUT/test/keyinj" $LINK build/x86_64/keyinj.o -lbe
+$CXX -o "$OUT/test/KeyTarget" $LINK build/x86_64/KeyTarget.o -lbe
+
 ls -l "$OUT"

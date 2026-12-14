@@ -132,6 +132,14 @@ make uninstall
 make test          # the composer's and the Hanja lookup's tests
 ```
 
+`test/e2e.sh` tests the installed input method end to end: it adds a test
+keyboard device to input_server for a while (test/keyinject), types into a
+small test application and checks the text -- a Hanja conversion, a list
+left open in an application that quit, the remembered choice. Run it on the
+RenkuOS machine, or from another one over ssh
+(`test/e2e.sh user@host [-p port] [-i key] [-b dist/<arch>/test]`); it
+removes the device and restarts input_server when it is done.
+
 ### Packages
 
 The packages are cross-built on a Linux or macOS host with Docker, in
