@@ -43,6 +43,7 @@
 #include <Input.h>
 #include <InputServerMethod.h>
 #include <InterfaceDefs.h>
+#include <LocaleRoster.h>
 #include <Locker.h>
 #include <Looper.h>
 #include <Menu.h>
@@ -94,6 +95,10 @@ static const uint32 kF9Key = 0x0a;			// B_F9_KEY
 // The candidate list shows at the bottom of the screen when the view does
 // not say where its text is within this time (Terminal, ...).
 static const uint32 kMsgHanjaFallback = 'KoHf';
+// to the method's looper: the preferred language changed ("korean": bool)
+static const uint32 kMsgLanguageChanged = 'KoLc';
+
+static bool PreferredLanguageIsKorean();
 static const bigtime_t kHanjaFallbackDelay = 250000;
 
 // What a window sends input_server when it is activated or its focus view
@@ -139,6 +144,7 @@ public:
 			void				LocationReceived(BMessage* message);
 			void				HanjaFallback(int32 serial);
 			void				FocusChanged(const BMessenger& view);
+			void				LanguageChanged(bool korean);
 
 private:
 			void				_DropState();
@@ -182,6 +188,8 @@ private:
 			void				_NotifyIndicator();
 
 	static	int32				_ActivateThread(void* data);
+	static	int32				_SelectThread(void* data);
+			void				_SelectSelf();
 	static	int32				_DeskbarThread(void* data);
 
 			BLocker				fLock;
@@ -223,9 +231,10 @@ private:
 			bool				fFocusKnown;
 			BMessenger			fStateView;
 			bool				fStateViewValid;
-			BMessageFilter*		fFocusFilters[2];
+			BMessageFilter*		fFocusFilters[3];
 			bool				fWatchingFocus;
 			thread_id			fActivateThread;
+			thread_id			fSelectThread;
 			thread_id			fDeskbarThread;
 			volatile bool		fQuitting;
 };
@@ -279,6 +288,9 @@ MethodLooper::MessageReceived(BMessage* message)
 		case koreanime::kMsgLayout3:
 			fMethod->SetLayout(kLayout3Final);
 			break;
+		case kMsgLanguageChanged:
+			fMethod->LanguageChanged(message->GetBool("korean", false));
+			break;
 		case kMsgHanjaFallback:
 		{
 			int32 serial;
@@ -329,11 +341,13 @@ KoreanInputMethod::KoreanInputMethod()
 	fStateViewValid(false),
 	fWatchingFocus(false),
 	fActivateThread(-1),
+	fSelectThread(-1),
 	fDeskbarThread(-1),
 	fQuitting(false)
 {
 	fFocusFilters[0] = NULL;
 	fFocusFilters[1] = NULL;
+	fFocusFilters[2] = NULL;
 
 	_LoadSettings();
 
@@ -364,6 +378,8 @@ KoreanInputMethod::~KoreanInputMethod()
 		wait_for_thread(fActivateThread, &result);
 	if (fDeskbarThread >= 0)
 		wait_for_thread(fDeskbarThread, &result);
+	if (fSelectThread >= 0)
+		wait_for_thread(fSelectThread, &result);
 
 	_UnwatchFocus();
 
@@ -404,28 +420,83 @@ KoreanInputMethod::_ActivateThread(void* data)
 	for (int32 wait = 0; wait < 30 && !self->fQuitting; wait++)
 		snooze(100000);
 
+	// Only for Korean: on a system in another language the method stays in
+	// the Deskbar menu and the keymap stays the active method. Choosing
+	// Korean in the Locale preferences selects it then (LanguageChanged()).
+	if (!self->fQuitting && PreferredLanguageIsKorean())
+		self->_SelectSelf();
+	return 0;
+}
+
+
+int32
+KoreanInputMethod::_SelectThread(void* data)
+{
+	((KoreanInputMethod*)data)->_SelectSelf();
+	return 0;
+}
+
+
+/*!	Makes this the active method the way input_server's Deskbar menu does:
+	it takes a method's cookie, and this method's is not known, so the
+	add-on cookies are tried in turn until MethodActivated(true) comes.
+*/
+void
+KoreanInputMethod::_SelectSelf()
+{
 	BMessenger inputServer(be_app);
 	for (int32 cookie = kFirstAddOnCookie;
-			cookie <= kLastCookieToTry && !self->fQuitting; cookie++) {
-		if (self->fActive)
-			return 0;	// picked in the Deskbar already
+			cookie <= kLastCookieToTry && !fQuitting; cookie++) {
+		if (fActive)
+			return;	// picked in the Deskbar already
 		BMessage message(kSetMethod);
 		message.AddInt32("cookie", cookie);
 		if (inputServer.SendMessage(&message) != B_OK)
-			return 0;
-		for (int32 wait = 0; wait < 5 && !self->fActive; wait++)
+			return;
+		for (int32 wait = 0; wait < 5 && !fActive; wait++)
 			snooze(100000);
-		if (self->fActive)
-			return 0;
+		if (fActive)
+			return;
 	}
 
-	if (!self->fActive && !self->fQuitting) {
+	if (!fActive && !fQuitting) {
 		// whatever got activated on the way, go back to the keymap
 		BMessage message(kSetMethod);
 		message.AddInt32("cookie", 1);
 		inputServer.SendMessage(&message);
 	}
-	return 0;
+}
+
+
+/*!	On the method's looper, after the preferred language changed: Korean
+	selects this method at once, another language gives the keyboard back to
+	the keymap -- only if this method is the active one, a method the user
+	picked is left alone.
+*/
+void
+KoreanInputMethod::LanguageChanged(bool korean)
+{
+	if (fQuitting)
+		return;
+	if (korean) {
+		if (fActive)
+			return;
+		if (fSelectThread >= 0) {
+			thread_info info;
+			if (get_thread_info(fSelectThread, &info) == B_OK)
+				return;	// still trying
+			status_t result;
+			wait_for_thread(fSelectThread, &result);
+		}
+		fSelectThread = spawn_thread(_SelectThread, "koreanime select",
+			B_LOW_PRIORITY, this);
+		if (fSelectThread >= 0)
+			resume_thread(fSelectThread);
+	} else if (fActive) {
+		BMessage message(kSetMethod);
+		message.AddInt32("cookie", 1);
+		BMessenger(be_app).SendMessage(&message);
+	}
 }
 
 
@@ -485,6 +556,50 @@ KoreanInputMethod::_DropState()
 
 
 static KoreanInputMethod* sFocusMethod = NULL;
+static BMessenger sMethodLooper;
+
+
+static bool
+IsKoreanLanguage(const char* id)
+{
+	return id != NULL && strncmp(id, "ko", 2) == 0
+		&& (id[2] == '\0' || id[2] == '_' || id[2] == '-');
+}
+
+
+// The first preferred language, from the settings file: input_server's own
+// copy is only read once, at its start.
+static bool
+PreferredLanguageIsKorean()
+{
+	BLocaleRoster* roster = BLocaleRoster::Default();
+	roster->Refresh();
+	BMessage languages;
+	const char* first = NULL;
+	if (roster->GetPreferredLanguages(&languages) != B_OK
+		|| languages.FindString("language", 0, &first) != B_OK)
+		return false;
+	return IsKoreanLanguage(first);
+}
+
+
+// On input_server's application looper: the roster broadcasts
+// B_LOCALE_CHANGED with the new "language" list when the preferred
+// languages change (formatting or time zone changes carry none). The
+// method's looper does the rest.
+static filter_result
+locale_filter(BMessage* message, BHandler** /*target*/,
+	BMessageFilter* /*filter*/)
+{
+	const char* first = NULL;
+	if (message->FindString("language", 0, &first) == B_OK
+		&& sMethodLooper.IsValid()) {
+		BMessage changed(kMsgLanguageChanged);
+		changed.AddBool("korean", IsKoreanLanguage(first));
+		sMethodLooper.SendMessage(&changed);
+	}
+	return B_DISPATCH_MESSAGE;
+}
 
 
 // On input_server's application looper: a window says which view has the
@@ -567,9 +682,12 @@ KoreanInputMethod::_WatchFocus()
 			kFocusAwareView, focus_filter);
 		fFocusFilters[1] = new BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE,
 			kFocusUnawareView, focus_filter);
+		fFocusFilters[2] = new BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE,
+			B_LOCALE_CHANGED, locale_filter);
 		sFocusMethod = this;
-		be_app->AddCommonFilter(fFocusFilters[0]);
-		be_app->AddCommonFilter(fFocusFilters[1]);
+		sMethodLooper = BMessenger(NULL, fLooper);
+		for (int32 i = 0; i < 3; i++)
+			be_app->AddCommonFilter(fFocusFilters[i]);
 		fWatchingFocus = true;
 		be_app->Unlock();
 		return;
@@ -583,9 +701,10 @@ KoreanInputMethod::_UnwatchFocus()
 	if (!fWatchingFocus)
 		return;
 	sFocusMethod = NULL;
+	sMethodLooper = BMessenger();
 	if (be_app->LockWithTimeout(2000000) != B_OK)
 		return;
-	for (int32 i = 0; i < 2; i++) {
+	for (int32 i = 0; i < 3; i++) {
 		be_app->RemoveCommonFilter(fFocusFilters[i]);
 		delete fFocusFilters[i];
 		fFocusFilters[i] = NULL;

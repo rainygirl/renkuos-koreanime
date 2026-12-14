@@ -20,7 +20,10 @@
 #    the pointer stays frozen.
 #
 # 2. Korean becomes the system language unless it already is (koreanime-setup
-#    leaves a Korean system alone). At first boot after an offline install
+#    leaves a Korean system alone), or unless the system has
+#    settings/koreanime/keep_locale: an image for every language ships the
+#    package with that file, and the input method then selects itself only
+#    when Korean is chosen. At first boot after an offline install
 #    the registrar may not be up yet -- koreanime-setup then exits with 2 --
 #    so keep trying for a minute, in the background, not to hold up the boot.
 
@@ -47,6 +50,8 @@ if [ -n "$others" ]; then
 	done
 	[ -n "$server" ] && kill -KILL $server 2> /dev/null
 fi
+
+[ -e /boot/system/settings/koreanime/keep_locale ] && exit 0
 
 (
 	tries=0

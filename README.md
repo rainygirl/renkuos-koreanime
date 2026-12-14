@@ -22,7 +22,8 @@ That is all. Afterwards:
 
 - the interface language and formatting switch to Korean (ko, ko_KR), unless
   the system already uses Korean;
-- the input method turns itself on, now and after every boot. Deskbar shows
+- the input method turns itself on, now and after every boot, as long as
+  Korean is the first preferred language. Deskbar shows
   **A** while you type English and **가** while you type Korean, sized for
   the screen (sharp on HiDPI too). It takes the place of the system's small
   input method icon.
@@ -100,6 +101,15 @@ koreanime-setup --status     # current language and formatting
 koreanime-setup --english    # back to English
 koreanime-setup              # Korean again
 ```
+
+The input method follows the first preferred language in the Locale
+preferences: choosing Korean selects it at once, choosing another language
+gives the keyboard back to the keymap. In another language it stays in the
+Deskbar's input method menu.
+
+An image for every language can ship the package with an empty file
+`/boot/system/settings/koreanime/keep_locale`: then installing it leaves the
+system language alone.
 
 ## Install from source
 
