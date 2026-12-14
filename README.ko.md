@@ -104,6 +104,11 @@ koreanime-setup --english    # 영어로 되돌리기
 koreanime-setup              # 다시 한국어로
 ```
 
+`--english`는 바꾸기 전의 한국어 설정(선호 언어 목록과 형식 규칙)을
+`~/config/settings/koreanime/previous_locale`에 남겨 두고, `koreanime-setup`은
+그 설정을 그대로 되살립니다. 한국어가 아니던 시스템을 한국어로 바꿀 때 형식
+규칙이 이미 한국어(ko, ko_KR 등)이면 그대로 두고, 아니면 ko_KR로 합니다.
+
 입력기는 Locale 설정의 첫 선호 언어를 따릅니다. 한국어를 고르면 바로
 선택되고, 다른 언어를 고르면 키보드가 기본 자판(keymap)으로 돌아갑니다.
 다른 언어에서도 Deskbar의 입력기 메뉴에서 고를 수 있습니다.

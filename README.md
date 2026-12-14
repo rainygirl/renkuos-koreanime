@@ -107,6 +107,12 @@ koreanime-setup --english    # back to English
 koreanime-setup              # Korean again
 ```
 
+`--english` keeps the Korean settings it replaces (the preferred languages
+and the formatting, in `~/config/settings/koreanime/previous_locale`), and
+`koreanime-setup` brings them back as they were. Switching a system that
+did not use Korean keeps formatting that is already Korean (ko, ko_KR, ...)
+and otherwise picks ko_KR.
+
 The input method follows the first preferred language in the Locale
 preferences: choosing Korean selects it at once, choosing another language
 gives the keyboard back to the keymap. In another language it stays in the

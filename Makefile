@@ -49,7 +49,7 @@ $(INDICATOR): src/KoreanIndicator.cpp src/Indicator.h
 
 $(SETUP): src/KoreanSetup.cpp
 	mkdir -p $(BUILD)
-	$(CXX) -O2 -Wall -I$(PRIVATE_HEADERS)/locale -o $@ $< -lbe
+	$(CXX) -O2 -Wall -Wno-multichar -I$(PRIVATE_HEADERS)/locale -o $@ $< -lbe
 
 $(COMPILE_HANJA): tools/compile-hanja.cpp src/Hanja.cpp src/Hanja.h \
 		src/Hangul.cpp src/Hangul.h
